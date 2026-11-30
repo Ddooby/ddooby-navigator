@@ -18,3 +18,4 @@ npm-debug.log*
 
 # 에이전트 로컬 상태
 .omc/
+.claude/settings.local.json

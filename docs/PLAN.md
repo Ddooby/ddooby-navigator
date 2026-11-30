@@ -1,7 +1,7 @@
 # Ddooby Navigator — PLAN
 
 > 기술 설계 **제안 초안**. `../SPEC.md`가 요구사항의 최우선 기준이다.
-> 상태: Navigator 첫 MVP 구현 전. Tracker 현장 검증 및 전환 승인 전.
+> 상태: Navigator 첫 MVP 구현 전. Tracker 전환 승인 완료(2026-11-30), 인계 요약 `TRACKER_HANDOFF.md`.
 
 ## 1. 기술 스택과 기존 자산 (재확인 필요)
 
@@ -9,7 +9,7 @@
 |---|---|---|
 | 앱 | React Native + Expo, JavaScript, Android 우선 | Tracker와 유사한 기반 유지. 현재 의존성·native module 확인 필요 |
 | 지도 | `react-native-maps`, Google Maps Provider | 기존 화면 재사용 후보. 다른 지도 공급자 비교는 실제 국내 품질·비용 확인 후 |
-| 위치 | `expo-location` | Tracker 검증 결과의 **동작·테스트 기준**을 재사용; 코드를 무검증 복사하지 않음 |
+| 위치 | `expo-location` 19.0.8 + `expo-task-manager`(포그라운드 서비스) | Tracker `32d7a82`에서 실기기 검증. 모듈은 NAV-05에서 시험과 함께 이식(현재 Navigator에는 `expo-task-manager`·AsyncStorage 없음) |
 | 길찾기/장소 | Google Directions walking, Places (과거 README) | MVP는 실측 고정 코스. API 사용 범위·국내 도보 품질·호출 비용 확인 |
 | 화면 전환 | `@react-navigation/native`, native-stack (과거 README) | 기존 앱 구조 우선 |
 | 테스트·배포 | 기존 package scripts, Android 개발 빌드 | 실제 `package.json`과 빌드 설정에서 확인 |
@@ -45,11 +45,17 @@ GPS 오차가 커지면 강제로 도착 판정하거나 정밀한 남은 시간
 
 ## 4. 선행 및 태스크별 설계
 
-### 4.1 NAV-00 — Tracker 인계 게이트
+### 4.1 NAV-00 — Tracker 인계 게이트 (완료 2026-11-30)
 
-- `Ddooby/ddooby-tracker`의 `SPEC.md` 전환 기준, `docs/TASKS.md` 현장 6회 표, 검증 커밋, 품질·거리·시간 정의, 사용자 승인을 확인한다.
-- 검증된 계산을 그대로 가져올지 모듈화해 옮길지 **실제 API/의존성 대조 후** 선택한다.
-- Tracker 통과 전에는 개념 설계·문서 검토는 가능하지만, 첫 MVP의 위치 신뢰성을 검증 완료로 표시하지 않는다.
+- 사용자 전환 승인. Tracker 기준 코드 `32d7a82`, 상세는 Tracker `docs/HANDOFF.md`, 요약은 `TRACKER_HANDOFF.md`.
+- 이식 방식: 순수 계산(`utils/track.js`·`utils/distance.js`)은 그대로, 수집 제어(`storage/activeWalk.js`·`tasks/locationTask.js`)는 경합 처리를 유지해 이식, 훅·화면은 재작성(NAV-05).
+
+### 4.1a NAV-05~08 — Tracker 인계 과제
+
+- **NAV-05 기록 모듈 이식·자동 테스트**: 위 모듈을 `services/`(수집·저장)와 `domain/`(계산)으로 나눠 옮긴다. Tracker 화면에만 있던 필수 동작(하트비트 루프, 첫 종료 요청 시각 보존, 저장 멱등성·정리 재시도, 30초 약한 신호 안내, 중단 산책 저장/버리기)을 훅·모듈로 끌어올린다. 테스트 러너를 도입하고 순수 함수·수집 제어 시험을 저장소에 넣는다. 기존 Navigator `hooks/useLocation.js`·`utils/distance.js`와의 중복은 Tracker 쪽 정의로 통일한다. `allowBackup: false`, 불필요 권한 `blockedPermissions`, `ACCESS_BACKGROUND_LOCATION` 없음 유지. 이력 저장은 크기 측정 후 AsyncStorage 유지/`expo-sqlite` 중 결정.
+- **NAV-06 출발점 방어**: 첫 유효 샘플 확정 조건(후속 샘플 상호 일치)과 연속 기각 시 기준점 재설정(재설정 점프 미가산). 임계값은 사용자 승인 후 `domain` 한 곳에 둔다.
+- **NAV-07 시간·거리 정밀도**: NAV-01 후보 코스(길이를 지도 거리 재기 등으로 독립 확인)에서 스톱워치와 함께 2~3회 걷는다. 기준: 시간 10초 이내, 거리 10% 이내(Tracker SPEC TR-A02·A03).
+- **NAV-08 지도 SDK·디자인 검토**: 공식 NAVER Maps SDK의 RN/Expo 지원·키·요금·도보 표시 품질을 현 `react-native-maps`(Google)와 비교해 사용자 결정 자료를 만든다. 화면 시안은 codex-design, 타사 앱 분석·모방 금지.
 
 ### 4.2 NAV-01 — 고정 코스 안내
 
