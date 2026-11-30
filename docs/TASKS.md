@@ -27,7 +27,7 @@
   - 메모: 미착수
 - [ ] **NAV-08 🎨⛓ NAV-00** 지도 SDK·화면 디자인 검토 — 담당 제안: Claude 메인(SDK 조사) + codex-design(시안) + 사용자(선택)
   - 완료 기준: 공식 NAVER Maps SDK와 현 `react-native-maps`(Google)의 RN/Expo 지원·키·요금·도보 표시를 비교한 결정 자료, 사용자 SDK 선택. 시안 후보와 사용자 선택. 타사 앱 분석·모방 금지(2026-11-25 사용자 결정).
-  - 메모: 미착수
+  - 메모: 1차 조사 `docs/NAV-08-map-sdk.md` (2026-11-30). 다음: 사용자 NCP 확인·Client ID → NAV-05 뒤 실기기 비교 스파이크 → SDK 선택 → 시안
 
 ## M1. 점심 순환 코스
 
