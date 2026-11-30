@@ -22,3 +22,7 @@ npm-debug.log*
 
 # Codex·구현 탭 결과 (docs/WORKFLOW.md)
 .codex-out/
+
+# generated native folders (expo prebuild)
+/ios
+/android
