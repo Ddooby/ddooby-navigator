@@ -1,8 +1,9 @@
 // 개발 빌드 전용 "기록 시험" 화면(NAV-05). 지도·디자인 없이 기록 모듈을 실기기에서 확인한다. 출시 화면에 노출하지 않는다(App.js에서 __DEV__ 또는 빌드 시점 EXPO_PUBLIC_WALK_DEBUG=1일 때만 등록).
 // 좌표는 화면·로그에 표시하지 않는다.
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Linking } from 'react-native';
 import useWalkSession from '../../hooks/useWalkSession';
+import { runHistoryMigration } from '../../services/legacyImport';
 import { formatDistance, formatDuration } from '../../utils/distance';
 
 function statusText(s) {
@@ -17,6 +18,14 @@ function statusText(s) {
 export default function WalkDebugScreen() {
   const s = useWalkSession();
   const [message, setMessage] = useState('');
+  const [importText, setImportText] = useState('이력 이관: 확인 중');
+  // 이력 이전·Tracker 가져오기 결과(건수만, 좌표 없음)
+  useEffect(() => {
+    runHistoryMigration().then((r) => {
+      const f = (x) => (x.stats ? `${x.status} 읽음${x.stats.read}·넣음${x.stats.inserted}·건너뜀${x.stats.skipped}(겹침${x.stats.conflicts})·잘못됨${x.stats.invalid}·실패${x.stats.failed}` : `${x.status}${x.error ? ` (${x.error})` : ''}`);
+      setImportText(`이력 이관 · 앱 내부: ${f(r.asyncStorage)} / Tracker: ${f(r.tracker)}`);
+    });
+  }, []);
 
   const run = async (fn) => {
     const result = await fn();
@@ -60,6 +69,7 @@ export default function WalkDebugScreen() {
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>기록 시험 (개발 빌드 전용)</Text>
       <Text style={styles.status} testID="status">{statusText(s)}</Text>
+      <Text style={styles.stat} testID="import-result">{importText}</Text>
       <View style={styles.stats}>
         <Text style={styles.stat}>거리 {formatDistance(s.distanceMeters)}</Text>
         <Text style={styles.stat}>총시간 {formatDuration(s.elapsedSeconds)}</Text>

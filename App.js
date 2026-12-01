@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import MapScreen from './screens/MapScreen';
 import NavigationScreen from './screens/NavigationScreen';
 import ArrivalScreen from './screens/ArrivalScreen';
+import { runHistoryMigration } from './services/legacyImport';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -21,6 +22,11 @@ const WalkDebugScreen = SHOW_WALK_DEBUG ? require('./screens/dev/WalkDebugScreen
 const IS_WALK_DEBUG_BUILD = process.env.EXPO_PUBLIC_WALK_DEBUG === '1';
 
 export default function App() {
+  // 예전 AsyncStorage 이력·Tracker 이관 파일을 sqlite로 옮긴다(멱등, 결과는 건수만 로그). 실패해도 앱 동작에는 영향 없다.
+  useEffect(() => {
+    runHistoryMigration();
+  }, []);
+
   return (
     <NavigationContainer ref={navigationRef}>
       <StatusBar style="dark" />

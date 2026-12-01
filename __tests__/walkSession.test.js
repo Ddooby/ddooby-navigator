@@ -1,4 +1,5 @@
 jest.mock('@react-native-async-storage/async-storage', () => require('./helpers/fakeAsyncStorage'));
+jest.mock('expo-sqlite', () => require('./helpers/fakeSqlite'));
 
 import {
   shouldRunHeartbeat,
@@ -90,7 +91,10 @@ describe('저장/버리기 안내 판단', () => {
 
 describe('저장 멱등성·정리 재시도', () => {
   const walk = { id: 'w1', startedAt: 0, coords: [s(0, 0), s(2, 3), s(4, 6)] };
-  beforeEach(() => fake.reset());
+  beforeEach(() => {
+    fake.reset();
+    require('./helpers/fakeSqlite').reset();
+  });
 
   test('같은 id를 두 번 저장해도 이력은 한 건', async () => {
     const deps = { hasWalk: W.hasWalk, saveWalk: W.saveWalk };
@@ -99,11 +103,13 @@ describe('저장 멱등성·정리 재시도', () => {
     expect(await W.getWalks()).toHaveLength(1);
   });
 
-  test('저장 레코드는 Navigator 전용 키 @nav_walks_history에 최신순으로 쌓이고 계산 필드가 있다', async () => {
+  test('저장 레코드는 sqlite(source=navigator)에 최신순으로 쌓이고 계산 필드가 있다', async () => {
     const deps = { hasWalk: W.hasWalk, saveWalk: W.saveWalk };
     await persistWalkOnce({ walk, endedAt: 10000 }, deps);
     await persistWalkOnce({ walk: { ...walk, id: 'w2' }, endedAt: 20000 }, deps);
-    expect(fake.store.has('@nav_walks_history')).toBe(true);
+    const sq = require('./helpers/fakeSqlite');
+    expect(sq.state.rows.map((r) => r.source)).toEqual(['navigator', 'navigator']);
+    expect(fake.store.has('@nav_walks_history')).toBe(false); // 예전 AsyncStorage 키는 더 쓰지 않는다
     expect(fake.store.has('@walks_history')).toBe(false);
     const list = await W.getWalks();
     expect(list.map((x) => x.id)).toEqual(['w2', 'w1']);
@@ -120,9 +126,10 @@ describe('저장 멱등성·정리 재시도', () => {
   });
 
   test('저장 오류는 던지고(임시 기록 보존) 이력은 바뀌지 않는다', async () => {
-    fake.hooks.failSetFor = (k) => k === '@nav_walks_history';
+    const sq = require('./helpers/fakeSqlite');
+    sq.hooks.failRun = (sql) => sql.startsWith('INSERT');
     await expect(persistWalkOnce({ walk, endedAt: 10000 }, { hasWalk: W.hasWalk, saveWalk: W.saveWalk })).rejects.toThrow();
-    fake.hooks.failSetFor = null;
+    sq.hooks.failRun = null;
     expect(await W.getWalks()).toHaveLength(0);
   });
 

@@ -1,0 +1,254 @@
+jest.mock('@react-native-async-storage/async-storage', () => require('./helpers/fakeAsyncStorage'));
+jest.mock('expo-sqlite', () => require('./helpers/fakeSqlite'));
+jest.mock('expo-file-system', () => ({ File: class {}, Paths: { document: 'file:///doc' } }));
+
+const asyncFake = require('./helpers/fakeAsyncStorage');
+const sq = require('./helpers/fakeSqlite');
+const W = require('../services/walkStorage');
+const { __resetDbForTest, SCHEMA_VERSION } = require('../services/walkDb');
+const L = require('../services/legacyImport');
+const H = require('../domain/historyImport');
+
+// 합성 데이터만 사용한다(실제 좌표 아님).
+const rec = (id, startedAt, extra = {}) => ({
+  id,
+  date: new Date(startedAt).toISOString(),
+  coords: [{ latitude: 1, longitude: 2, timestamp: startedAt, accuracy: 5 }],
+  startedAt,
+  endedAt: startedAt + 60000,
+  calcVersion: 2,
+  ...extra,
+});
+// CALC_VERSION 1 이하(구 형식): startedAt/endedAt 없이 date·distance·duration만 있다.
+const oldRec = (id, iso) => ({ id, date: iso, coords: [], distance: 10, duration: 5 });
+
+const fileOps = (text, removed = []) => ({
+  read: async () => text,
+  remove: async () => {
+    removed.push(true);
+  },
+});
+
+beforeEach(() => {
+  asyncFake.reset();
+  sq.reset();
+  __resetDbForTest();
+  L.__resetForTest();
+});
+
+describe('저장소(sqlite)', () => {
+  test('스키마 버전은 user_version으로 관리, 다시 열어도 한 번만 만든다', async () => {
+    await W.getWalks();
+    expect(sq.state.version).toBe(SCHEMA_VERSION);
+    expect(sq.state.tableCreated).toBe(true);
+    __resetDbForTest();
+    await W.getWalks();
+    expect(sq.state.version).toBe(SCHEMA_VERSION);
+  });
+
+  test('앱보다 높은 버전이면 열기를 거부한다', async () => {
+    sq.state.version = SCHEMA_VERSION + 1;
+    await expect(W.getWalks()).rejects.toThrow();
+  });
+
+  test('저장·조회·삭제·중복 방지·최신순', async () => {
+    await W.saveWalk(rec('a', 1000));
+    await W.saveWalk(rec('c', 3000));
+    await W.saveWalk(rec('b', 2000));
+    await W.saveWalk(rec('a', 1000, { distance: 999 })); // 같은 id는 저장하지 않는다
+    expect((await W.getWalks()).map((w) => w.id)).toEqual(['c', 'b', 'a']);
+    expect((await W.getWalks()).find((w) => w.id === 'a').distance).toBeUndefined();
+    expect(await W.hasWalk('b')).toBe(true);
+    expect(await W.hasWalk('zz')).toBe(false);
+    await W.deleteWalk('b');
+    expect((await W.getWalks()).map((w) => w.id)).toEqual(['c', 'a']);
+    expect(sq.state.rows.every((r) => r.source === 'navigator' && r.importedAt === null)).toBe(true);
+  });
+
+  test('동시 저장이 서로를 덮어쓰지 않는다(읽기-수정-쓰기 없음)', async () => {
+    await Promise.all(Array.from({ length: 20 }, (_, i) => W.saveWalk(rec(`w${i}`, 1000 + i))));
+    expect(await W.getWalks()).toHaveLength(20);
+  });
+
+  test('id 없는 산책은 저장 거부', async () => {
+    await expect(W.saveWalk({ coords: [] })).rejects.toThrow();
+  });
+});
+
+describe('판정(순수 함수)', () => {
+  test('extractRecords 허용 형태', () => {
+    const list = [rec('a', 1)];
+    expect(H.extractRecords(list)).toBe(list);
+    expect(H.extractRecords({ walks: list })).toBe(list);
+    expect(H.extractRecords({ '@walks_history': list })).toBe(list);
+    expect(H.extractRecords({ '@walks_history': JSON.stringify(list) })).toEqual(list);
+    expect(H.extractRecords({ '@walks_history': '{bad' })).toBeNull();
+    expect(H.extractRecords('x')).toBeNull();
+    expect(H.extractRecords(null)).toBeNull();
+  });
+
+  test('recordMeta: 구 형식은 date로 정렬 값을 만든다, id 없으면 null', () => {
+    expect(H.recordMeta(oldRec('o', '2026-11-01T00:00:00.000Z'))).toEqual({
+      id: 'o',
+      startedAt: Date.parse('2026-11-01T00:00:00.000Z'),
+      endedAt: null,
+    });
+    expect(H.recordMeta({ date: 'x' })).toBeNull();
+    expect(H.recordMeta({ id: 7 })).toMatchObject({ id: '7' });
+  });
+
+  test('planImport: 신규·같은 내용 중복·내용 다른 겹침·잘못된 레코드·입력 안 중복', () => {
+    const existing = new Map([['a', rec('a', 1)], ['x', rec('x', 5)]]);
+    const plan = H.planImport(
+      [rec('a', 1), rec('x', 5, { distance: 1 }), rec('n', 2), rec('n', 2), { nope: 1 }, null],
+      existing
+    );
+    expect(plan.toInsert.map((i) => i.id)).toEqual(['n']);
+    expect(plan).toMatchObject({ read: 6, duplicates: 2, conflicts: 1, invalid: 2 });
+  });
+
+  test('verifyPresent', () => {
+    expect(H.verifyPresent(['a', 'b'], ['a', 'b', 'c'])).toEqual({ ok: true, missing: 0 });
+    expect(H.verifyPresent(['a', 'b'], ['a'])).toEqual({ ok: false, missing: 1 });
+  });
+});
+
+describe('AsyncStorage → sqlite 이전', () => {
+  const seed = (list) => asyncFake.store.set(L.LEGACY_KEY, JSON.stringify(list));
+
+  test('정상: 넣고 검증한 뒤 키를 지운다', async () => {
+    seed([rec('b', 2000), rec('a', 1000)]);
+    const r = await L.migrateAsyncStorageHistory();
+    expect(r.status).toBe('migrated');
+    expect(r.stats).toMatchObject({ read: 2, inserted: 2, failed: 0 });
+    expect(asyncFake.store.has(L.LEGACY_KEY)).toBe(false);
+    expect((await W.getWalks()).map((w) => w.id)).toEqual(['b', 'a']);
+    expect(sq.state.rows.every((x) => x.source === 'navigator')).toBe(true);
+  });
+
+  test('부분 실패(트랜잭션 되돌림) 뒤 키를 남기고, 재시도하면 성공', async () => {
+    seed([rec('a', 1000), rec('b', 2000), rec('c', 3000)]);
+    let n = 0;
+    sq.hooks.failRun = (sql) => sql.startsWith('INSERT') && ++n === 2;
+    const first = await L.migrateAsyncStorageHistory();
+    expect(first.status).toBe('kept');
+    expect(asyncFake.store.has(L.LEGACY_KEY)).toBe(true);
+    expect(sq.state.rows).toHaveLength(0); // 되돌림
+    sq.hooks.failRun = null;
+    const second = await L.migrateAsyncStorageHistory();
+    expect(second.status).toBe('migrated');
+    expect(sq.state.rows).toHaveLength(3);
+    expect(asyncFake.store.has(L.LEGACY_KEY)).toBe(false);
+  });
+
+  test('이미 이전된 상태(키 없음)는 아무것도 안 한다, 키가 남아 있어도 중복 없이 멱등', async () => {
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('none');
+    seed([rec('a', 1000)]);
+    await L.migrateAsyncStorageHistory();
+    seed([rec('a', 1000), rec('b', 2000)]); // 다시 남은 것처럼
+    const r = await L.migrateAsyncStorageHistory();
+    expect(r.stats).toMatchObject({ inserted: 1, duplicates: 1 });
+    expect(sq.state.rows).toHaveLength(2);
+  });
+
+  test('깨진 JSON·내용이 다른 id 겹침·잘못된 레코드는 키를 지우지 않는다', async () => {
+    asyncFake.store.set(L.LEGACY_KEY, '{bad');
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('kept');
+    expect(asyncFake.store.has(L.LEGACY_KEY)).toBe(true);
+    await W.saveWalk(rec('a', 1000));
+    seed([rec('a', 1000, { distance: 5 })]);
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('kept');
+    seed([{ nope: 1 }]);
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('kept');
+  });
+
+  test('키 삭제 실패는 다음 실행에서 멱등하게 다시 정리된다', async () => {
+    seed([rec('a', 1000)]);
+    asyncFake.hooks.failRemoveFor = () => true;
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('kept');
+    asyncFake.hooks.failRemoveFor = null;
+    expect((await L.migrateAsyncStorageHistory()).status).toBe('migrated');
+    expect(sq.state.rows).toHaveLength(1);
+  });
+});
+
+describe('Tracker 파일 가져오기', () => {
+  const tracker36 = () => [
+    ...Array.from({ length: 30 }, (_, i) => rec(`t${i}`, 1_000_000 + i * 1000)),
+    ...Array.from({ length: 6 }, (_, i) => oldRec(`old${i}`, `2026-10-0${i + 1}T00:00:00.000Z`)),
+  ];
+
+  test('정상 36건(CALC_VERSION 1 이하 포함): 원본 그대로 source=tracker, 파일 삭제', async () => {
+    const removed = [];
+    const list = tracker36();
+    const r = await L.importTrackerFile(fileOps(JSON.stringify(list), removed));
+    expect(r.status).toBe('imported');
+    expect(r.stats).toMatchObject({ read: 36, inserted: 36, skipped: 0, failed: 0, invalid: 0 });
+    expect(removed).toHaveLength(1);
+    expect(sq.state.rows).toHaveLength(36);
+    expect(sq.state.rows.every((x) => x.source === 'tracker' && typeof x.importedAt === 'number')).toBe(true);
+    const stored = (await W.getWalks()).find((w) => w.id === 'old0');
+    expect(stored).toEqual(list.find((w) => w.id === 'old0')); // 변환 없음
+  });
+
+  test('다시 가져와도 중복 없음(멱등), 파일은 다시 지운다', async () => {
+    const text = JSON.stringify(tracker36());
+    await L.importTrackerFile(fileOps(text));
+    const removed = [];
+    const r = await L.importTrackerFile(fileOps(text, removed));
+    expect(r.stats).toMatchObject({ inserted: 0, duplicates: 36, skipped: 36 });
+    expect(sq.state.rows).toHaveLength(36);
+    expect(removed).toHaveLength(1);
+  });
+
+  test('id가 Navigator 기록과 겹치고 내용이 다르면 덮어쓰지 않고 건수만 남긴다', async () => {
+    await W.saveWalk(rec('t0', 1_000_000, { distance: 123 }));
+    const r = await L.importTrackerFile(fileOps(JSON.stringify(tracker36())));
+    expect(r.stats).toMatchObject({ inserted: 35, conflicts: 1, skipped: 1 });
+    const kept = (await W.getWalks()).find((w) => w.id === 't0');
+    expect(kept.distance).toBe(123);
+    expect(sq.state.rows.find((x) => x.id === 't0').source).toBe('navigator');
+  });
+
+  test('{@walks_history: 문자열} 형태도 읽는다', async () => {
+    const text = JSON.stringify({ '@walks_history': JSON.stringify([rec('a', 1000)]) });
+    expect((await L.importTrackerFile(fileOps(text))).stats.inserted).toBe(1);
+  });
+
+  test('파일 없음 → none, 빈 배열 → 지움, 깨진 JSON → 남김', async () => {
+    expect((await L.importTrackerFile(fileOps(null))).status).toBe('none');
+    const removed = [];
+    expect((await L.importTrackerFile(fileOps('[]', removed))).status).toBe('imported');
+    expect(removed).toHaveLength(1);
+    const kept = [];
+    expect((await L.importTrackerFile(fileOps('{bad', kept))).status).toBe('kept');
+    expect(kept).toHaveLength(0);
+  });
+
+  test('잘못된 레코드가 있거나 읽기/삽입이 실패하면 파일을 남긴다', async () => {
+    const removed = [];
+    const r = await L.importTrackerFile(fileOps(JSON.stringify([rec('a', 1), { nope: 1 }]), removed));
+    expect(r).toMatchObject({ status: 'kept', stats: { inserted: 1, invalid: 1 } });
+    expect(removed).toHaveLength(0);
+    const readFail = await L.importTrackerFile({ read: async () => { throw new Error('io'); }, remove: async () => {} });
+    expect(readFail.status).toBe('kept');
+    sq.reset();
+    sq.hooks.failRun = (sql) => sql.startsWith('INSERT');
+    const insFail = await L.importTrackerFile(fileOps(JSON.stringify([rec('z', 1)]), removed));
+    expect(insFail.status).toBe('kept');
+    expect(removed).toHaveLength(0);
+  });
+});
+
+describe('시작 때 실행', () => {
+  test('runHistoryMigration은 한 번만 실행하고 결과에 좌표가 없다', async () => {
+    asyncFake.store.set(L.LEGACY_KEY, JSON.stringify([rec('a', 1000)]));
+    const spy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const [r1, r2] = await Promise.all([L.runHistoryMigration(), L.runHistoryMigration()]);
+    expect(r1).toBe(r2);
+    expect(r1.asyncStorage.status).toBe('migrated');
+    expect(JSON.stringify(spy.mock.calls)).not.toMatch(/latitude|longitude|coords/);
+    expect(L.getLastImportResult()).toBe(r1);
+    spy.mockRestore();
+  });
+});

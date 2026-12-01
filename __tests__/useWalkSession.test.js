@@ -1,6 +1,7 @@
 // useWalkSession 연결부 시험(NAV-05 리뷰 지적 7). 수집 훅(useWalkCollector)은 제어 가능한 대역으로 바꾸고,
 // 이력 저장은 가짜 AsyncStorage, 임시 기록 정리(clearActiveWalk)는 실패를 주입할 수 있는 mock으로 둔다.
 jest.mock('@react-native-async-storage/async-storage', () => require('./helpers/fakeAsyncStorage'));
+jest.mock('expo-sqlite', () => require('./helpers/fakeSqlite'));
 jest.mock('../services/activeWalk', () => ({ clearActiveWalk: jest.fn() }));
 jest.mock('../hooks/useWalkCollector', () => ({
   __esModule: true,
@@ -83,6 +84,7 @@ const advance = async (ms) => {
 
 beforeEach(() => {
   fake.reset();
+  require('./helpers/fakeSqlite').reset();
   clearActiveWalk.mockReset().mockResolvedValue(undefined);
   jest.useFakeTimers({ now: T0 });
   // jest 환경의 AppState는 대역이다. 하트비트는 앱이 화면에 있을 때만 돌므로 active로 맞추고, 이벤트 구독은 no-op으로 둔다.

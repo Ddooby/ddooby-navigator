@@ -1,26 +1,39 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+// 산책 이력 저장소(expo-sqlite). 공개 API(saveWalk/getWalks/deleteWalk/hasWalk)는 AsyncStorage 시절과 같다.
+// 읽기-수정-쓰기를 하지 않는다: 저장은 INSERT OR IGNORE 한 문장, 삭제도 한 문장이라 동시 호출이 서로의 기록을 덮어쓰지 않는다.
+import { getDb } from './walkDb';
+import { SOURCE_NAVIGATOR, recordMeta } from '../domain/historyImport';
 
-const STORAGE_KEY = '@nav_walks_history';
-
+// 같은 id가 이미 있으면 저장하지 않는다(무시). 반환값 없음(기존과 동일).
 export async function saveWalk(walk) {
-  const existing = await getWalks();
-  const updated = [walk, ...existing];
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  const meta = recordMeta(walk);
+  if (!meta) throw new Error('저장할 산책에 id가 없습니다.');
+  const db = await getDb();
+  await db.runAsync(
+    'INSERT OR IGNORE INTO walks (id, startedAt, endedAt, source, record, importedAt) VALUES (?, ?, ?, ?, ?, ?)',
+    meta.id,
+    meta.startedAt,
+    meta.endedAt,
+    SOURCE_NAVIGATOR,
+    JSON.stringify(walk),
+    null
+  );
 }
 
+// 최신순(시작 시각 내림차순, 같으면 나중에 넣은 것 먼저).
 export async function getWalks() {
-  const raw = await AsyncStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : [];
+  const db = await getDb();
+  const rows = await db.getAllAsync('SELECT record FROM walks ORDER BY startedAt DESC, rowid DESC');
+  return rows.map((r) => JSON.parse(r.record));
 }
 
 export async function deleteWalk(id) {
-  const existing = await getWalks();
-  const updated = existing.filter((w) => w.id !== id);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  const db = await getDb();
+  await db.runAsync('DELETE FROM walks WHERE id = ?', String(id));
 }
 
 // 같은 id의 산책이 이미 이력에 있는지 (중복 저장 방지용)
 export async function hasWalk(id) {
-  const existing = await getWalks();
-  return existing.some((w) => w.id === id);
+  const db = await getDb();
+  const row = await db.getFirstAsync('SELECT 1 AS found FROM walks WHERE id = ?', String(id));
+  return row != null;
 }
