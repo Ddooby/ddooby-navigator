@@ -1,7 +1,7 @@
 import 'react-native-gesture-handler';
 import React from 'react';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import { Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 
@@ -17,6 +17,9 @@ const navigationRef = createNavigationContainerRef();
 const SHOW_WALK_DEBUG = __DEV__ || process.env.EXPO_PUBLIC_WALK_DEBUG === '1';
 const WalkDebugScreen = SHOW_WALK_DEBUG ? require('./screens/dev/WalkDebugScreen').default : null;
 
+// 실외 시험용 빌드(EXPO_PUBLIC_WALK_DEBUG=1) 식별 배지: 앱 전체 위에 항상 보여 실수로 배포하지 않게 한다.
+const IS_WALK_DEBUG_BUILD = process.env.EXPO_PUBLIC_WALK_DEBUG === '1';
+
 export default function App() {
   return (
     <NavigationContainer ref={navigationRef}>
@@ -30,6 +33,11 @@ export default function App() {
         <Stack.Screen name="Arrival" component={ArrivalScreen} />
         {SHOW_WALK_DEBUG && <Stack.Screen name="WalkDebug" component={WalkDebugScreen} />}
       </Stack.Navigator>
+      {IS_WALK_DEBUG_BUILD && (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 999, backgroundColor: '#b91c1c', paddingTop: 24, paddingBottom: 2, alignItems: 'center' }}>
+          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>실외 시험용 빌드 (배포 금지)</Text>
+        </View>
+      )}
       {SHOW_WALK_DEBUG && (
         <TouchableOpacity
           style={{ position: 'absolute', top: 40, right: 8, backgroundColor: '#111827', padding: 6, borderRadius: 6, opacity: 0.8 }}
