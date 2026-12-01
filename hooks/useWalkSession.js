@@ -30,6 +30,7 @@ import {
   emptyWalkAt,
   persistWalkOnce,
   clearWalkRecord,
+  summarizeTrailing,
 } from '../services/walkSession';
 
 // pending(저장/버리기 대기): { walk, endedAt, estimated, kind: 'finished' | 'interrupted', noLocation, noValidPath,
@@ -333,7 +334,7 @@ export default function useWalkSession() {
       pauses: pending.walk.pauses,
       pausedAt: pending.walk.pausedAt,
     });
-    return { distanceMeters: r.distanceMeters, elapsedSeconds: r.elapsedSeconds, movingSeconds: r.movingSeconds, pauseCount: (r.pauses ?? []).length, sampleCount: pending.walk.coords.length };
+    return { distanceMeters: r.distanceMeters, elapsedSeconds: r.elapsedSeconds, movingSeconds: r.movingSeconds, pauseCount: (r.pauses ?? []).length, sampleCount: pending.walk.coords.length, ...summarizeTrailing(pending.walk, pending.endedAt) };
   }, [pending]);
 
   const distanceMeters = sumSegmentsDistance(segments);

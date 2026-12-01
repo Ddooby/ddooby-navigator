@@ -5,6 +5,7 @@ import { getReadyDb as getDb } from './walkDb';
 import { SOURCE_NAVIGATOR, recordMeta } from '../domain/historyImport';
 
 // 같은 id가 이미 있으면 저장하지 않는다(무시). 반환값 없음(기존과 동일).
+// 레코드의 trailingSamples(추정 종료 뒤 보존 샘플)는 그대로 저장하되, 소비자는 경로·거리·통계에 coords만 쓴다.
 export async function saveWalk(walk) {
   const meta = recordMeta(walk);
   if (!meta) throw new Error('저장할 산책에 id가 없습니다.');

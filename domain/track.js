@@ -248,7 +248,8 @@ export function buildWalkRecord({
     calcVersion: CALC_VERSION,
     ...(closedPauses.length > 0 ? { pauses: closedPauses } : {}),
     ...(endedAtEstimated ? { endedAtEstimated: true } : {}),
-    // 추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 원본 샘플(좌표). 계산·화면에는 쓰지 않는다.
+    // 추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 원본 샘플(좌표). 소비자 계약: 경로·거리·통계는 coords만 쓰고
+    // trailingSamples는 계산에서 뺀다(calcVersion은 올리지 않는다).
     ...(trailingSamples.length > 0 ? { trailingSamples } : {}),
     ...(quality ? { quality } : {}),
   };

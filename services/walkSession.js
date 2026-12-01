@@ -122,3 +122,22 @@ export async function restoreStaleWalk({ walk, endedAt, markEnded, cleanupServic
     walk: { ...walk, endedAt: persisted, endedAtEstimated: true },
   };
 }
+
+// 뒤 구간(추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 샘플) 요약: 건수와 종료 시각부터 마지막 샘플까지의 시간(분, 1분 미만이면 1).
+// 좌표는 담지 않는다. 중단 안내와 "버리기" 확인에 쓴다.
+export function summarizeTrailing(walk, endedAt) {
+  const list = Array.isArray(walk?.trailingSamples) ? walk.trailingSamples : [];
+  if (list.length === 0) return { trailingCount: 0, trailingMinutes: 0 };
+  let last = endedAt;
+  for (const c of list) if (c && typeof c.timestamp === 'number' && c.timestamp > last) last = c.timestamp;
+  return { trailingCount: list.length, trailingMinutes: Math.max(1, Math.round((last - endedAt) / 60000)) };
+}
+
+// "버리기" 전 확인 문구. 뒤 구간이 없으면 null(확인 없이 기존 흐름). 뒤 구간은 따로 저장하지 않고 함께 삭제된다(사용자 결정).
+export function discardConfirmation(summary) {
+  if (!summary || !(summary.trailingCount > 0)) return null;
+  return {
+    title: '뒤 구간도 함께 삭제됩니다',
+    message: `중단 이후 위치 ${summary.trailingCount}개(약 ${summary.trailingMinutes}분)가 기록에서 빠져 있습니다. 버리면 이 구간도 함께 삭제되며 다시 복구할 수 없습니다.`,
+  };
+}

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Linking } from 'react-native';
 import useWalkSession from '../../hooks/useWalkSession';
 import { runHistoryMigration } from '../../services/legacyImport';
+import { discardConfirmation } from '../../services/walkSession';
 import { formatDistance, formatDuration } from '../../utils/distance';
 
 function statusText(s) {
@@ -63,6 +64,16 @@ export default function WalkDebugScreen() {
   const handleCancelWeak = () => attemptStop(true);
 
   const pending = s.pending;
+  // 뒤 구간(중단 이후 샘플)이 있으면 버리기 전에 함께 삭제됨을 확인한다. 취소하면 아무것도 지우지 않는다.
+  const handleDiscardPending = () => {
+    const confirm = discardConfirmation(s.pendingSummary);
+    if (!confirm) return run(s.discardPending);
+    Alert.alert(confirm.title, confirm.message, [
+      { text: '취소', style: 'cancel' },
+      { text: '삭제', style: 'destructive', onPress: () => run(s.discardPending) },
+    ]);
+    return undefined;
+  };
   const canStart = !s.isTracking && !pending && !s.lostPending && !s.restoring && !s.starting;
 
   return (
@@ -106,13 +117,18 @@ export default function WalkDebugScreen() {
               {formatDuration(s.pendingSummary.movingSeconds)} · 일시정지 {s.pendingSummary.pauseCount}회 · 샘플 {s.pendingSummary.sampleCount}개
             </Text>
           )}
+          {s.pendingSummary?.trailingCount > 0 && (
+            <Text style={styles.error} testID="trailing-warning">
+              뒤 구간 위치 {s.pendingSummary.trailingCount}개(약 {s.pendingSummary.trailingMinutes}분)는 이 기록에 포함되지 않습니다. 저장하면 보존만 되고, 버리면 함께 삭제됩니다.
+            </Text>
+          )}
           <View style={styles.row}>
             {pending.intent === 'discard' ? (
               <Btn label="정리 다시 시도" onPress={() => run(s.discardPending)} />
             ) : (
               <>
                 <Btn label={pending.cleanupFailed ? '정리 다시 시도' : '저장'} onPress={() => run(s.savePending)} />
-                <Btn label="버리기" onPress={() => run(s.discardPending)} />
+                <Btn label="버리기" onPress={handleDiscardPending} />
               </>
             )}
             <Btn label="나중에" onPress={s.postponePending} />
