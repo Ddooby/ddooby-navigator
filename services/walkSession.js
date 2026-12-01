@@ -123,21 +123,25 @@ export async function restoreStaleWalk({ walk, endedAt, markEnded, cleanupServic
   };
 }
 
-// 뒤 구간(추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 샘플) 요약: 건수와 종료 시각부터 마지막 샘플까지의 시간(분, 1분 미만이면 1).
+// 뒤 구간(추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 샘플) 요약: 건수와 뒤 샘플의 첫~마지막 timestamp 간격(분, 반올림).
+// 종료 시각~뒤 구간 사이의 공백(예: 6시간)은 세지 않는다. 샘플이 1개거나 1분 미만이면 trailingMinutes=0(화면은 "1분 미만").
 // 좌표는 담지 않는다. 중단 안내와 "버리기" 확인에 쓴다.
-export function summarizeTrailing(walk, endedAt) {
+export function summarizeTrailing(walk) {
   const list = Array.isArray(walk?.trailingSamples) ? walk.trailingSamples : [];
   if (list.length === 0) return { trailingCount: 0, trailingMinutes: 0 };
-  let last = endedAt;
-  for (const c of list) if (c && typeof c.timestamp === 'number' && c.timestamp > last) last = c.timestamp;
-  return { trailingCount: list.length, trailingMinutes: Math.max(1, Math.round((last - endedAt) / 60000)) };
+  const times = list.filter((c) => c && typeof c.timestamp === 'number').map((c) => c.timestamp);
+  const span = times.length > 1 ? Math.max(...times) - Math.min(...times) : 0;
+  return { trailingCount: list.length, trailingMinutes: Math.round(span / 60000) };
 }
+
+// 뒤 구간 시간 표현: 1분 미만이면 "1분 미만", 아니면 "약 N분".
+export const formatTrailingSpan = (minutes) => (minutes >= 1 ? `약 ${minutes}분` : '1분 미만');
 
 // "버리기" 전 확인 문구. 뒤 구간이 없으면 null(확인 없이 기존 흐름). 뒤 구간은 따로 저장하지 않고 함께 삭제된다(사용자 결정).
 export function discardConfirmation(summary) {
   if (!summary || !(summary.trailingCount > 0)) return null;
   return {
     title: '뒤 구간도 함께 삭제됩니다',
-    message: `중단 이후 위치 ${summary.trailingCount}개(약 ${summary.trailingMinutes}분)가 기록에서 빠져 있습니다. 버리면 이 구간도 함께 삭제되며 다시 복구할 수 없습니다.`,
+    message: `중단 이후 위치 ${summary.trailingCount}개(${formatTrailingSpan(summary.trailingMinutes)})가 기록에서 빠져 있습니다. 버리면 이 구간도 함께 삭제되며 다시 복구할 수 없습니다.`,
   };
 }

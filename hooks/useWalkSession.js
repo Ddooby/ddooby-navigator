@@ -334,7 +334,7 @@ export default function useWalkSession() {
       pauses: pending.walk.pauses,
       pausedAt: pending.walk.pausedAt,
     });
-    return { distanceMeters: r.distanceMeters, elapsedSeconds: r.elapsedSeconds, movingSeconds: r.movingSeconds, pauseCount: (r.pauses ?? []).length, sampleCount: pending.walk.coords.length, ...summarizeTrailing(pending.walk, pending.endedAt) };
+    return { distanceMeters: r.distanceMeters, elapsedSeconds: r.elapsedSeconds, movingSeconds: r.movingSeconds, pauseCount: (r.pauses ?? []).length, sampleCount: pending.walk.coords.length, ...summarizeTrailing(pending.walk) };
   }, [pending]);
 
   const distanceMeters = sumSegmentsDistance(segments);

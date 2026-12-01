@@ -286,6 +286,22 @@ describe('start() busy 해제 경로', () => {
     expect(h.get().starting).toBe(false);
   });
 
+  test('중단 산책의 pendingSummary에 뒤 구간 건수·분이 들어간다(summarizeTrailing 연결)', async () => {
+    const END = T0 + 5000;
+    const HOUR = 3_600_000;
+    const s = (t) => ({ latitude: 1, longitude: 2, timestamp: t, accuracy: 5 });
+    const interrupted = {
+      ...walk('old'),
+      endedAt: END,
+      endedAtEstimated: true,
+      coords: [s(T0 + 1000), s(END), s(END + 6 * HOUR), s(END + 6 * HOUR + 6 * 60_000)], // 6시간 공백 뒤 6분 구간
+    };
+    const h = setup({ isTracking: false, interruptedWalk: interrupted });
+    await act(async () => {});
+    expect(h.get().pendingSummary).toMatchObject({ sampleCount: 2, trailingCount: 2, trailingMinutes: 6 });
+    expect(h.get().pending.walk.trailingSamples).toHaveLength(2);
+  });
+
   test('이전 기록이 남은 채 시작하면(pending-walk) pending이 열리고 busy가 유지되며, "나중에"로 해제된다', async () => {
     const h = setup(notTracking);
     h.ctl.state.startTracking.mockResolvedValue({ ok: false, reason: 'pending-walk', walk: walk('old') });

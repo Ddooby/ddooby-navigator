@@ -8,7 +8,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import WalkDebugScreen from '../screens/dev/WalkDebugScreen';
-import { summarizeTrailing, discardConfirmation } from '../services/walkSession';
+import { summarizeTrailing, discardConfirmation, formatTrailingSpan } from '../services/walkSession';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,10 +18,24 @@ const sample = (t) => ({ latitude: 1, longitude: 2, timestamp: t, accuracy: 5 })
 describe('뒤 구간 요약·확인 문구(순수)', () => {
   test('뒤 샘플이 있으면 건수와 분이 요약에 들어간다(좌표 없음)', () => {
     const walk = { ...base, trailingSamples: [sample(10_000), sample(10_000 + 5 * 60_000)] };
-    const r = summarizeTrailing(walk, 10_000 - 1000);
+    const r = summarizeTrailing(walk);
     expect(r).toEqual({ trailingCount: 2, trailingMinutes: 5 });
     expect(JSON.stringify(r)).not.toMatch(/latitude|longitude/);
-    expect(summarizeTrailing({ ...base, trailingSamples: [sample(2000)] }, 1500).trailingMinutes).toBe(1);
+  });
+
+  test('사고 형태: 6시간 공백 뒤 6분 구간은 약 6분(공백 시간은 세지 않는다)', () => {
+    const END = 1_000_000_000_000 + 5000;
+    const HOUR = 3_600_000;
+    const walk = { ...base, trailingSamples: [sample(END + 6 * HOUR), sample(END + 6 * HOUR + 3 * 60_000), sample(END + 6 * HOUR + 6 * 60_000)] };
+    expect(summarizeTrailing(walk)).toEqual({ trailingCount: 3, trailingMinutes: 6 });
+  });
+
+  test('뒤 샘플이 1개거나 1분 미만이면 0분 → "1분 미만"', () => {
+    expect(summarizeTrailing({ ...base, trailingSamples: [sample(2000)] }).trailingMinutes).toBe(0);
+    expect(summarizeTrailing({ ...base, trailingSamples: [sample(2000), sample(20_000)] }).trailingMinutes).toBe(0);
+    expect(formatTrailingSpan(0)).toBe('1분 미만');
+    expect(formatTrailingSpan(6)).toBe('약 6분');
+    expect(discardConfirmation({ trailingCount: 1, trailingMinutes: 0 }).message).toContain('1분 미만');
   });
 
   test('뒤 샘플이 없으면 0이고 확인 문구도 없다', () => {

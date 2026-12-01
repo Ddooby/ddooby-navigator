@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Linking } from 'react-native';
 import useWalkSession from '../../hooks/useWalkSession';
 import { runHistoryMigration } from '../../services/legacyImport';
-import { discardConfirmation } from '../../services/walkSession';
+import { discardConfirmation, formatTrailingSpan } from '../../services/walkSession';
 import { formatDistance, formatDuration } from '../../utils/distance';
 
 function statusText(s) {
@@ -119,7 +119,7 @@ export default function WalkDebugScreen() {
           )}
           {s.pendingSummary?.trailingCount > 0 && (
             <Text style={styles.error} testID="trailing-warning">
-              뒤 구간 위치 {s.pendingSummary.trailingCount}개(약 {s.pendingSummary.trailingMinutes}분)는 이 기록에 포함되지 않습니다. 저장하면 보존만 되고, 버리면 함께 삭제됩니다.
+              뒤 구간 위치 {s.pendingSummary.trailingCount}개({formatTrailingSpan(s.pendingSummary.trailingMinutes)})는 이 기록에 포함되지 않습니다. 저장하면 보존만 되고, 버리면 함께 삭제됩니다.
             </Text>
           )}
           <View style={styles.row}>
