@@ -13,6 +13,8 @@ function reset() {
   state.exclusive = false;
   hooks.failRun = null;
   hooks.beforeRun = null;
+  // 이관 게이트는 모듈 로드 시 닫혀 있으므로, 이관을 호출하지 않는 시험을 위해 reset이 연다.
+  require('../../services/walkDb').__resetDbForTest();
 }
 
 const flat = (params) => (params.length === 1 && Array.isArray(params[0]) ? params[0] : params);

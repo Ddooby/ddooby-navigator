@@ -375,3 +375,69 @@ describe('오류 정규화', () => {
     expect(JSON.stringify(r)).not.toMatch(/fake sqlite/);
   });
 });
+
+describe('이관 게이트: 모듈 로드부터 닫힘·대기 상한(NAV-05 후속 5c)', () => {
+  const freshStorage = () => {
+    let mods;
+    jest.isolateModules(() => {
+      mods = { db: require('../services/walkDb'), W: require('../services/walkStorage'), L: require('../services/legacyImport') };
+    });
+    return mods;
+  };
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('게이트는 모듈 로드 시점부터 닫혀 있고, 이관이 끝나면(runHistoryMigration) 풀린다', async () => {
+    const { W: FW, L: FL } = freshStorage();
+    let done = false;
+    const save = FW.saveWalk(rec('early', 1000)).then(() => (done = true)); // 이관 호출 전의 저장
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(done).toBe(false); // 아직 대기 중
+    await FL.runHistoryMigration(); // 이관 끝 → 게이트 열림
+    await save;
+    expect(done).toBe(true);
+    expect(sq.state.rows.map((r) => r.id)).toEqual(['early']);
+  });
+
+  test('이관을 호출하지 않아도 상한(20초)을 넘기면 경고 후 저장이 진행된다', async () => {
+    const { db, W: FW } = freshStorage();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let done = false;
+    const save = FW.saveWalk(rec('late', 1000)).then(() => (done = true));
+    await jest.advanceTimersByTimeAsync(db.GATE_WAIT_MAX_MS - 1);
+    expect(done).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await save;
+    expect(done).toBe(true);
+    expect(warn).toHaveBeenCalledWith('[walkDb] migration gate timeout');
+    expect(sq.state.rows.map((r) => r.id)).toEqual(['late']);
+    warn.mockRestore();
+  });
+
+  test('상한 상수는 20초 한 곳', () => {
+    expect(freshStorage().db.GATE_WAIT_MAX_MS).toBe(20000);
+  });
+
+  test('이관이 정상일 때 순서는 그대로(이관 → 저장)', async () => {
+    const { W: FW, L: FL } = freshStorage();
+    asyncFake.store.set(FL.LEGACY_KEY, JSON.stringify([rec('a', 1000), rec('b', 2000)]));
+    sq.hooks.beforeRun = () => new Promise((r) => setTimeout(r, 15));
+    const migration = FL.runHistoryMigration();
+    const save = FW.saveWalk(rec('new', 9000));
+    await jest.advanceTimersByTimeAsync(100);
+    await Promise.all([migration, save]);
+    expect(sq.state.rows.map((r) => r.id)).toEqual(['a', 'b', 'new']);
+  });
+
+  test('독점 트랜잭션 연결(txn)에도 busy_timeout을 먼저 적용한다', async () => {
+    const { db } = freshStorage();
+    const seen = [];
+    const fakeDb = {
+      withExclusiveTransactionAsync: async (task) => task({ execAsync: async (src) => seen.push(src) }),
+    };
+    await db.withExclusive(fakeDb, async (txn) => {
+      await txn.execAsync('WORK');
+    });
+    expect(seen).toEqual(['PRAGMA busy_timeout = 5000', 'WORK']);
+  });
+});

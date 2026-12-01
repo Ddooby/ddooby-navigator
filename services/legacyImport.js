@@ -5,7 +5,7 @@
 // 로그·결과에는 건수만 담는다(좌표 없음).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
-import { getDb, beginMigrationGate, endMigrationGate } from './walkDb';
+import { getDb, beginMigrationGate, endMigrationGate, withExclusive } from './walkDb';
 import {
   SOURCE_NAVIGATOR,
   SOURCE_TRACKER,
@@ -32,7 +32,7 @@ async function loadExisting(db) {
 async function insertPlan(db, plan, source, importedAt) {
   if (plan.toInsert.length === 0) return 0;
   let inserted = 0;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withExclusive(db, async (txn) => {
     for (const item of plan.toInsert) {
       const res = await txn.runAsync(
         'INSERT OR IGNORE INTO walks (id, startedAt, endedAt, source, record, importedAt) VALUES (?, ?, ?, ?, ?, ?)',

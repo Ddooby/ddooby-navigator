@@ -22,25 +22,53 @@ const MIGRATIONS = {
 let dbPromise = null;
 
 // 이관 완료 게이트: 이관(독점 트랜잭션)과 saveWalk 등이 같은 DB에 동시에 쓰면 expo-sqlite가 'database is locked'로 중단하므로,
-// walkStorage의 모든 함수가 이 게이트를 기다린다. 이관이 시작되지 않았으면 열려 있다. 이관이 실패·kept로 끝나도 반드시 푼다
-// (이관 실패가 저장을 막으면 안 된다). legacyImport가 begin/end를 호출한다(순환 import를 피하려고 이 파일에 둔다).
-let gate = Promise.resolve();
-let openGate = () => {};
+// walkStorage의 모든 함수가 이 게이트를 기다린다. 게이트는 모듈 로드 시점부터 닫혀 있다(앱 시작 직후 이관이 호출되기 전의
+// 저장·조회도 이관 뒤로 정렬되게). legacyImport.runHistoryMigration이 끝나면(성공·kept·실패 모두) 반드시 연다.
+// 이관을 한 번도 호출하지 않는 경로가 영원히 막히지 않도록 대기에는 상한이 있다(GATE_WAIT_MAX_MS, 넘기면 경고 후 진행).
+export const GATE_WAIT_MAX_MS = 20000;
+const BUSY_TIMEOUT_MS = 5000;
 
-export function beginMigrationGate() {
-  gate = new Promise((resolve) => {
-    openGate = resolve;
+let gate = { open: false, promise: null, resolve: () => {} };
+function closeGate() {
+  gate.promise = new Promise((resolve) => {
+    gate.resolve = resolve;
   });
+  gate.open = false;
+}
+closeGate();
+
+// 이미 닫혀 있으면(모듈 로드 시) 그 게이트를 그대로 쓴다: 이미 기다리는 호출이 있어도 같은 약속이 풀린다.
+export function beginMigrationGate() {
+  if (gate.open) closeGate();
 }
 
 export function endMigrationGate() {
-  openGate();
+  gate.open = true;
+  gate.resolve();
 }
 
-// 이관 완료를 기다린 뒤 DB를 돌려준다(walkStorage 전용).
+// 이관 완료(또는 상한)를 기다린 뒤 DB를 돌려준다(walkStorage 전용).
 export async function getReadyDb() {
-  await gate;
+  if (!gate.open) {
+    let timer;
+    const timedOut = await Promise.race([
+      gate.promise.then(() => false),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(true), GATE_WAIT_MAX_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (timedOut) console.warn('[walkDb] migration gate timeout'); // 종류만, 이관은 계속 돈다
+  }
   return getDb();
+}
+
+// 독점 트랜잭션: 별도 연결(txn)에도 busy_timeout을 적용한 뒤 작업을 실행한다.
+export function withExclusive(db, task) {
+  return db.withExclusiveTransactionAsync(async (txn) => {
+    await txn.execAsync(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    return task(txn);
+  });
 }
 
 async function migrate(db) {
@@ -50,7 +78,7 @@ async function migrate(db) {
   while (version < SCHEMA_VERSION) {
     const next = version + 1;
     // 버전 올림까지 한 트랜잭션: 중간에 끊겨도 반쯤 만든 상태로 버전만 오르지 않는다.
-    await db.withExclusiveTransactionAsync(async (txn) => {
+    await withExclusive(db, async (txn) => {
       await txn.execAsync(MIGRATIONS[next]);
       await txn.execAsync(`PRAGMA user_version = ${next}`);
     });
@@ -65,7 +93,7 @@ export function getDb() {
       const db = await SQLite.openDatabaseAsync(DB_NAME);
       // 잠금 충돌 시 즉시 실패하지 않고 최대 5초 기다린다. WAL은 쓰지 않는다: 앱 쓰기는 게이트로 이관과 겹치지 않고,
       // 남는 동시 쓰기자가 없으며 읽기 병행 요구도 없어 저널 모드를 바꿀 이유가 없다.
-      await db.execAsync('PRAGMA busy_timeout = 5000');
+      await db.execAsync(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
       await migrate(db);
       return db;
     })().catch((e) => {
@@ -79,6 +107,5 @@ export function getDb() {
 // 시험용: 캐시 초기화.
 export function __resetDbForTest() {
   dbPromise = null;
-  gate = Promise.resolve();
-  openGate = () => {};
+  endMigrationGate(); // 시험 격리: 열린 상태로 시작(이관을 호출하는 시험은 runHistoryMigration이 다시 닫는다)
 }
