@@ -57,6 +57,7 @@ export default function useWalkSession() {
 
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const setBusyFlag = useCallback((value) => {
     busyRef.current = value;
     setBusy(value);
@@ -65,8 +66,11 @@ export default function useWalkSession() {
   // 첫 종료 요청 시각: 저장/버리기로 끝나거나 종료를 취소하면 비운다. 서비스 중단이 확정되면 hook이 메타에 영속화한다.
   const endRequestRef = useRef(null);
   const lastStopFailureRef = useRef(null);
+  const lastStopDiscardRef = useRef(false);
   const [pending, setPending] = useState(null);
-  const [weakSignal, setWeakSignal] = useState(false);
+  // 약한 신호 안내는 "안내를 띄운 산책(startedAt)"과 같고 아직 신호를 찾는 중일 때만 보인다(파생값).
+  const [weakSignalFor, setWeakSignalFor] = useState(null);
+  const weakSignal = !!startedAt && weakSignalFor === startedAt && acquiring;
   const weakSignalShownForRef = useRef(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -122,7 +126,7 @@ export default function useWalkSession() {
     if (!acquiring || !startedAt || weakSignalShownForRef.current === startedAt) return undefined;
     const show = () => {
       weakSignalShownForRef.current = startedAt;
-      setWeakSignal(true);
+      setWeakSignalFor(startedAt);
     };
     const remaining = signalRemainingMs(startedAt, Date.now());
     if (remaining <= 0) {
@@ -169,14 +173,24 @@ export default function useWalkSession() {
   const start = useCallback(async () => {
     // 중단 전환(임시 기록 읽기)이 끝나기 전에는 새 산책을 시작하지 않는다.
     if (busyRef.current || lostPending || pending) return { ok: false, reason: 'busy' };
-    const result = await startTracking();
-    if (result.ok) return result;
-    if (result.reason === 'pending-walk') {
-      const { endedAt, estimated } = resolveInterruptedWalk(result.walk);
-      await preparePending(result.walk, endedAt, estimated, 'interrupted');
+    // 권한 대화·서비스 시작 중에는 다른 시작·종료·일시정지를 막는다.
+    setBusyFlag(true);
+    setStarting(true);
+    let result;
+    try {
+      result = await startTracking();
+      if (!result.ok && result.reason === 'pending-walk') {
+        const { endedAt, estimated } = resolveInterruptedWalk(result.walk);
+        await preparePending(result.walk, endedAt, estimated, 'interrupted'); // busy는 pending이 닫힐 때 풀린다
+      }
+    } catch (e) {
+      result = { ok: false, reason: 'start-failed', message: e?.message ?? String(e) };
+    } finally {
+      setStarting(false);
+      if (!(result && !result.ok && result.reason === 'pending-walk')) setBusyFlag(false);
     }
     return result;
-  }, [lostPending, pending, startTracking, preparePending]);
+  }, [setBusyFlag, lostPending, pending, startTracking, preparePending]);
 
   const pause = useCallback(async () => {
     if (busyRef.current || lostPending || !isTracking || isPaused) return { ok: false, reason: 'invalid' };
@@ -227,6 +241,11 @@ export default function useWalkSession() {
     async ({ discard = false } = {}) => {
       if (busyRef.current) return { ok: false, reason: 'busy' };
       setBusyFlag(true);
+      // 실패한 종료와 다른 의도(버리기↔일반 종료)로 다시 종료하면 이전 요청 시각을 이어 쓰지 않는다.
+      if (lastStopFailureRef.current && lastStopDiscardRef.current !== discard) {
+        endRequestRef.current = endRequestAfterCancel(endRequestRef.current, lastStopFailureRef.current);
+      }
+      lastStopDiscardRef.current = discard;
       endRequestRef.current = nextEndRequest(endRequestRef.current, Date.now());
       const endedAt = endRequestRef.current;
 
@@ -245,7 +264,7 @@ export default function useWalkSession() {
 
       const walk = result.walk ?? emptyWalkAt(endedAt);
       if (discard) {
-        const done = await finishWalk(walk, { walk, endedAt, estimated: false, kind: 'finished', ...describeWalkForPrompt(walk, endedAt) });
+        const done = await finishWalk(walk, { walk, endedAt, estimated: false, kind: 'finished', intent: 'discard', ...describeWalkForPrompt(walk, endedAt) });
         return done.ok ? { ok: true, discarded: true } : done;
       }
       // 영속화된 종료 시각(재시도 시 처음 값)을 우선 사용한다.
@@ -264,6 +283,8 @@ export default function useWalkSession() {
   // 저장 → 임시 기록 정리. 저장이 실패하면 임시 기록을 보존한다. 정리만 실패한 경우 다시 부르면 정리만 재시도한다(멱등).
   const savePending = useCallback(async () => {
     if (!pending) return { ok: false, reason: 'invalid' };
+    // 버리기 의도로 끝낸 산책은 정리 실패 뒤에도 저장하지 않는다(정리만 다시 시도).
+    if (pending.intent === 'discard') return { ok: false, reason: 'discard-only', message: '버리기로 종료한 기록은 저장할 수 없습니다.' };
     setBusyFlag(true);
     try {
       await persistWalkOnce(pending, { hasWalk, saveWalk });
@@ -286,11 +307,16 @@ export default function useWalkSession() {
     setBusyFlag(false);
   }, [setBusyFlag]);
 
-  const acknowledgeWeakSignal = useCallback(() => setWeakSignal(false), []);
-  const cancelWeakSignal = useCallback(() => {
-    setWeakSignal(false);
-    return stop({ discard: true });
-  }, [stop]);
+  // 종료 버튼을 누르는 순간(onPressIn) 호출: 서비스 확인 후 lastAliveAt만 기록한다(전환 없음). 보조 수단이며 실패는 무시한다.
+  const markEndIntent = useCallback(() => {
+    if (!isTracking) return;
+    heartbeat({ transition: false }).catch(() => {});
+  }, [isTracking, heartbeat]);
+
+  const acknowledgeWeakSignal = useCallback(() => setWeakSignalFor(null), []);
+  // 취소(버리기). 일반 종료와 같은 결과 계약: 실패하면 안내를 그대로 두고 { ok:false, reason, message }를 돌려주며,
+  // 호출자는 cancelWeakSignal()을 다시 부르거나 cancelStop()으로 종료를 취소한다. 성공하면 산책이 초기화되어 안내가 사라진다.
+  const cancelWeakSignal = useCallback(() => stop({ discard: true }), [stop]);
 
   // 저장/버리기 대기 중인 산책의 요약(저장될 값과 같은 계산).
   const pendingSummary = useMemo(() => {
@@ -322,6 +348,7 @@ export default function useWalkSession() {
     lostPending,
     restoring: collector.restoring,
     busy,
+    starting,
     weakSignal,
     pending,
     pendingSummary,
@@ -343,6 +370,7 @@ export default function useWalkSession() {
     resume,
     stop,
     cancelStop,
+    markEndIntent,
     savePending,
     discardPending,
     postponePending,

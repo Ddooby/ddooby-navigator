@@ -1,4 +1,4 @@
-// 개발 빌드 전용 "기록 시험" 화면(NAV-05). 지도·디자인 없이 기록 모듈을 실기기에서 확인한다. 출시 화면에 노출하지 않는다(App.js에서 __DEV__일 때만 등록).
+// 개발 빌드 전용 "기록 시험" 화면(NAV-05). 지도·디자인 없이 기록 모듈을 실기기에서 확인한다. 출시 화면에 노출하지 않는다(App.js에서 __DEV__ 또는 빌드 시점 EXPO_PUBLIC_WALK_DEBUG=1일 때만 등록).
 // 좌표는 화면·로그에 표시하지 않는다.
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Linking } from 'react-native';
@@ -38,19 +38,23 @@ export default function WalkDebugScreen() {
     }
   };
 
-  const handleStop = async () => {
-    const result = await s.stop();
+  // 종료·약한 신호 취소(버리기) 공통: 실패하면 같은 의도로 다시 시도하거나 종료를 취소(cancelStop)한다.
+  const attemptStop = async (discard) => {
+    const result = discard ? await s.cancelWeakSignal() : await s.stop();
     if (result && result.ok === false && result.reason !== 'busy') {
       setMessage(`${result.reason}: ${result.message ?? ''}`);
       Alert.alert('종료하지 못했습니다', result.message ?? '', [
         { text: '취소', style: 'cancel', onPress: s.cancelStop },
-        { text: '다시 시도', onPress: handleStop },
+        { text: '다시 시도', onPress: () => attemptStop(discard) },
       ]);
     }
+    return result;
   };
+  const handleStop = () => attemptStop(false);
+  const handleCancelWeak = () => attemptStop(true);
 
   const pending = s.pending;
-  const canStart = !s.isTracking && !pending && !s.lostPending && !s.restoring;
+  const canStart = !s.isTracking && !pending && !s.lostPending && !s.restoring && !s.starting;
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -68,7 +72,7 @@ export default function WalkDebugScreen() {
         <View style={styles.box}>
           <Text style={styles.boxText}>GPS 신호가 약해 출발점을 잡지 못했습니다. 그대로 시작할까요?</Text>
           <View style={styles.row}>
-            <Btn label="취소(버리기)" onPress={s.cancelWeakSignal} />
+            <Btn label="취소(버리기)" onPress={handleCancelWeak} disabled={s.busy} />
             <Btn label="그대로 시작" onPress={s.acknowledgeWeakSignal} />
           </View>
         </View>
@@ -93,8 +97,14 @@ export default function WalkDebugScreen() {
             </Text>
           )}
           <View style={styles.row}>
-            <Btn label={pending.cleanupFailed ? '정리 다시 시도' : '저장'} onPress={() => run(s.savePending)} />
-            <Btn label="버리기" onPress={() => run(s.discardPending)} />
+            {pending.intent === 'discard' ? (
+              <Btn label="정리 다시 시도" onPress={() => run(s.discardPending)} />
+            ) : (
+              <>
+                <Btn label={pending.cleanupFailed ? '정리 다시 시도' : '저장'} onPress={() => run(s.savePending)} />
+                <Btn label="버리기" onPress={() => run(s.discardPending)} />
+              </>
+            )}
             <Btn label="나중에" onPress={s.postponePending} />
           </View>
         </View>
@@ -107,15 +117,15 @@ export default function WalkDebugScreen() {
           onPress={() => run(s.isPaused ? s.resume : s.pause)}
           disabled={!s.isTracking || s.busy || s.lostPending}
         />
-        <Btn label="종료" onPress={handleStop} disabled={!s.isTracking || s.busy} />
+        <Btn label="종료" onPress={handleStop} onPressIn={s.markEndIntent} disabled={!s.isTracking || s.busy} />
       </View>
     </ScrollView>
   );
 }
 
-function Btn({ label, onPress, disabled }) {
+function Btn({ label, onPress, onPressIn, disabled }) {
   return (
-    <TouchableOpacity style={[styles.btn, disabled && styles.btnDisabled]} onPress={onPress} disabled={disabled}>
+    <TouchableOpacity style={[styles.btn, disabled && styles.btnDisabled]} onPress={onPress} onPressIn={onPressIn} disabled={disabled}>
       <Text style={styles.btnText}>{label}</Text>
     </TouchableOpacity>
   );
