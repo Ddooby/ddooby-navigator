@@ -28,18 +28,20 @@ let dbPromise = null;
 export const GATE_WAIT_MAX_MS = 20000;
 const BUSY_TIMEOUT_MS = 5000;
 
-let gate = { open: false, promise: null, resolve: () => {} };
+let gate = { open: false, promise: null, resolve: () => {}, timedOut: false };
 function closeGate() {
   gate.promise = new Promise((resolve) => {
     gate.resolve = resolve;
   });
   gate.open = false;
+  gate.timedOut = false;
 }
 closeGate();
 
 // 이미 닫혀 있으면(모듈 로드 시) 그 게이트를 그대로 쓴다: 이미 기다리는 호출이 있어도 같은 약속이 풀린다.
 export function beginMigrationGate() {
-  if (gate.open) closeGate();
+  // 대기 상한을 넘겨 영구히 열린 뒤에는 다시 닫지 않는다(늦게 시작·끝난 이관이 저장을 다시 막지 않게).
+  if (gate.open && !gate.timedOut) closeGate();
 }
 
 export function endMigrationGate() {
@@ -58,7 +60,12 @@ export async function getReadyDb() {
       }),
     ]);
     clearTimeout(timer);
-    if (timedOut) console.warn('[walkDb] migration gate timeout'); // 종류만, 이관은 계속 돈다
+    if (timedOut) {
+      console.warn('[walkDb] migration gate timeout'); // 종류만, 이관은 계속 돈다
+      // 영구 개방: 이후 호출은 다시 기다리지 않는다(첫 호출만 20초를 기다린다).
+      gate.timedOut = true;
+      endMigrationGate();
+    }
   }
   return getDb();
 }

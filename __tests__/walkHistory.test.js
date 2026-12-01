@@ -414,6 +414,25 @@ describe('이관 게이트: 모듈 로드부터 닫힘·대기 상한(NAV-05 후
     warn.mockRestore();
   });
 
+  test('상한을 넘기면 게이트가 영구히 열려 두 번째 호출은 기다리지 않고, 늦게 끝난 이관도 다시 닫지 않는다', async () => {
+    const { db, W: FW, L: FL } = freshStorage();
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = FW.saveWalk(rec('one', 1000));
+    await jest.advanceTimersByTimeAsync(db.GATE_WAIT_MAX_MS);
+    await first;
+    // 두 번째 호출: 타이머를 전혀 진행하지 않아도 바로 끝난다
+    await FW.saveWalk(rec('two', 2000));
+    expect(await FW.hasWalk('two')).toBe(true);
+    // 늦게 시작·끝난 이관이 게이트를 다시 닫지 않는다
+    asyncFake.store.set(FL.LEGACY_KEY, JSON.stringify([rec('old', 500)]));
+    const migration = FL.runHistoryMigration();
+    await FW.saveWalk(rec('three', 3000)); // 이관이 도는 중에도 기다리지 않는다(타이머 진행 없음)
+    await migration;
+    await FW.saveWalk(rec('four', 4000));
+    expect((await FW.getWalks()).map((w) => w.id).sort()).toEqual(['four', 'old', 'one', 'three', 'two']);
+    console.warn.mockRestore();
+  });
+
   test('상한 상수는 20초 한 곳', () => {
     expect(freshStorage().db.GATE_WAIT_MAX_MS).toBe(20000);
   });
