@@ -48,7 +48,12 @@ function setup(state = {}) {
       startTracking: jest.fn(async () => ({ ok: true })),
       pauseTracking: jest.fn(async () => ({ ok: true })),
       resumeTracking: jest.fn(async () => ({ ok: true })),
-      stopTracking: jest.fn(async (endedAt) => ({ ok: true, walk: { ...walk(), endedAt } })),
+      // 실제 수집 훅처럼 종료에 성공하면 isTracking이 false가 된다(종료 뒤 pending 동안의 조합을 시험하기 위해).
+      stopTracking: jest.fn(async (endedAt) => {
+        ctl.state.isTracking = false;
+        ctl.rerender && ctl.rerender();
+        return { ok: true, walk: { ...walk(), endedAt } };
+      }),
       resetTracking: jest.fn(),
       ...state,
     },
@@ -248,6 +253,86 @@ describe('시작 중 보호', () => {
       await first;
     });
     expect(h.get().starting).toBe(false);
+    expect(h.get().busy).toBe(false);
+  });
+});
+
+describe('start() busy 해제 경로', () => {
+  const notTracking = { isTracking: false, startedAt: null };
+
+  test('권한 거부면 busy·starting을 해제한다', async () => {
+    const h = setup(notTracking);
+    h.ctl.state.startTracking.mockResolvedValue({ ok: false, reason: 'permission', canAskAgain: true });
+    let r;
+    await act(async () => {
+      r = await h.get().start();
+    });
+    expect(r).toMatchObject({ ok: false, reason: 'permission' });
+    expect(h.get().busy).toBe(false);
+    expect(h.get().starting).toBe(false);
+  });
+
+  test('startTracking이 던지면 start-failed로 알리고 busy를 해제한다', async () => {
+    const h = setup(notTracking);
+    h.ctl.state.startTracking.mockRejectedValue(new Error('boom'));
+    let r;
+    await act(async () => {
+      r = await h.get().start();
+    });
+    expect(r).toMatchObject({ ok: false, reason: 'start-failed' });
+    expect(h.get().busy).toBe(false);
+    expect(h.get().starting).toBe(false);
+  });
+
+  test('이전 기록이 남은 채 시작하면(pending-walk) pending이 열리고 busy가 유지되며, "나중에"로 해제된다', async () => {
+    const h = setup(notTracking);
+    h.ctl.state.startTracking.mockResolvedValue({ ok: false, reason: 'pending-walk', walk: walk('old') });
+    await act(async () => {
+      await h.get().start();
+    });
+    expect(h.get().pending).toMatchObject({ kind: 'interrupted' });
+    expect(h.get().busy).toBe(true);
+    expect(h.get().starting).toBe(false);
+    let r;
+    await act(async () => {
+      r = await h.get().start(); // pending이 열려 있는 동안 새 시작은 막힌다
+    });
+    expect(r).toMatchObject({ ok: false, reason: 'busy' });
+    act(() => h.get().postponePending());
+    expect(h.get().pending).toBeNull();
+    expect(h.get().busy).toBe(false);
+  });
+
+  test('pending-walk 뒤 저장하면 이력 1건이 남고 busy가 해제된다', async () => {
+    const h = setup(notTracking);
+    h.ctl.state.startTracking.mockResolvedValue({ ok: false, reason: 'pending-walk', walk: walk('old') });
+    await act(async () => {
+      await h.get().start();
+    });
+    await act(async () => {
+      await h.get().savePending();
+    });
+    expect(await W.getWalks()).toHaveLength(1);
+    expect(h.get().pending).toBeNull();
+    expect(h.get().busy).toBe(false);
+  });
+});
+
+describe('종료 뒤(isTracking=false) pending', () => {
+  test('종료 성공 후 isTracking이 false여도 pending 저장·정리가 끝나고 하트비트는 멈춘다', async () => {
+    const h = setup();
+    await act(async () => {
+      await h.get().stop();
+    });
+    expect(h.get().isTracking).toBe(false);
+    expect(h.get().pending).toMatchObject({ kind: 'finished' });
+    const n = h.ctl.state.heartbeat.mock.calls.length;
+    await advance(ALIVE_HEARTBEAT_MS * 3);
+    expect(h.ctl.state.heartbeat).toHaveBeenCalledTimes(n);
+    await act(async () => {
+      await h.get().savePending();
+    });
+    expect(await W.getWalks()).toHaveLength(1);
     expect(h.get().busy).toBe(false);
   });
 });
