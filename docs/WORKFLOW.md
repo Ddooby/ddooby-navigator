@@ -141,10 +141,12 @@ Claude-main은 구현 배분·통합·배포를 조정하고 주요 위험을 �
 
 `EXPO_PUBLIC_WALK_DEBUG=1`로 만든 빌드에는 개발용 "기록 시험" 화면과 상단 "실외 시험용 빌드 (배포 금지)" 배지가 들어간다. 배포용 빌드에 이 화면이 남지 않게 다음을 지킨다.
 
-1. 변수는 **명령행에서만** 지정한다(`EXPO_PUBLIC_WALK_DEBUG=1 npx expo ...`). `.env`·`.env.*`·`app.config.js`에 넣지 않는다.
-2. 시험용 빌드 뒤에 배포용 빌드를 만들기 전에 Metro 캐시를 지운다(변환 결과가 캐시되어 변수 값이 바뀌어도 이전 번들이 나온다).
+1. 변수는 **명령행에서만** 지정한다(`EXPO_PUBLIC_WALK_DEBUG=1 npx expo ...`). `.env`·`.env.*`·`app.config.js`·`eas.json`에 넣지 않고, 셸에 `export`하지 않는다.
+2. 시험용 빌드 뒤에 배포용 빌드를 만들기 전에 Metro 캐시를 지운다(변환 결과가 캐시되어 변수 값이 바뀌어도 이전 번들이 나올 수 있다). `expo export`·`expo start`에는 `--clear`를 쓴다.
    `find "$TMPDIR" -maxdepth 1 \( -name 'metro-*' -o -name 'haste-map-*' \) -exec rm -rf {} +`
-   (`expo export`·`expo start`에는 `--clear`도 쓴다.)
-3. 배포용 번들에서 `WalkDebug` 문자열이 0건인지 확인한다: `npm run check:release-bundle`
-   (변수를 지우고 `--clear`로 내보낸 번들을 검사하고, `.env*`에 변수가 있으면 실패한다. 한글 문자열은 minify로 이스케이프되어 영문 라우트 이름만 본다.)
-4. 시험용 빌드를 설치한 기기·산출물에는 "실외 시험용 빌드" 배지가 항상 보인다. 배지가 보이는 빌드는 배포하지 않는다.
+   이 명령이 실제 캐시 위치를 지운다는 것은 확인하지 않았다(`expo run:android` 등 Gradle 번들 단계에는 `--clear`가 없다). 캐시 삭제는 보조 수단이고 **최종 방어선은 4번의 산출물 검사**다.
+3. **순서: 배포 빌드와 같은 셸에서 점검 → 빌드 → 산출물 검사.**
+   - 점검: `npm run check:release-bundle` — 셸에 `EXPO_PUBLIC_WALK_DEBUG`가 설정돼 있거나 `.env*`에 있으면 실패하고, 변수 없이 `--clear`로 내보낸 번들에 `WalkDebug`가 있으면 실패한다(한글 문자열은 minify로 이스케이프되어 영문 라우트 이름만 본다).
+   - 빌드: 같은 셸에서 배포 빌드를 만든다.
+4. **산출물 검사**: 만들어진 APK에 대해 `npm run check:release-bundle -- <APK 경로>`. APK 안 `assets/index.android.bundle`에 `WalkDebug`가 0건이어야 한다(Hermes 바이트코드에도 문자열 리터럴이 남는다). 시험용(=1) APK로 실패하는 것을 확인했다. AAB는 아직 지원하지 않으므로 AAB를 배포한다면 같은 빌드의 APK 또는 압축 해제본으로 따로 확인한다.
+5. 시험용 빌드 산출물은 파일명에 `-walkdebug`를 붙인다(예: `app-release-walkdebug.apk`). 이 이름이 붙은 파일은 배포하지 않는다. 시험용 빌드를 설치한 기기에는 "실외 시험용 빌드" 배지가 항상 보인다.

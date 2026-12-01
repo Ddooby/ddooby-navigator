@@ -46,7 +46,7 @@ export default function WalkDebugScreen() {
       Alert.alert('종료하지 못했습니다', result.message ?? '', [
         { text: '취소', style: 'cancel', onPress: s.cancelStop },
         { text: '다시 시도', onPress: () => attemptStop(discard) },
-      ]);
+      ], { cancelable: false });
     }
     return result;
   };
