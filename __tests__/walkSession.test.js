@@ -153,3 +153,61 @@ describe('저장 멱등성·정리 재시도', () => {
     expect((await W.getWalks()).map((x) => x.id)).toEqual(['w2']);
   });
 });
+
+describe('오래된 산책 복원 판정(NAV-05 후속 4)', () => {
+  const { lastAliveEvidence, evaluateRestore } = require('../services/walkSession');
+  const { STALE_RESTORE_MS, resolveEndedAt, buildWalkRecord } = require('../domain/track');
+  const START = 1_000_000_000_000;
+  const P = START + 10 * 3600 * 1000; // 프로세스 시작 시각
+  const at = (ms) => ({ latitude: 37, longitude: 127, timestamp: ms, accuracy: 5 });
+  const base = { id: 'w', startedAt: START, coords: [] };
+
+  test('기준은 10분 한 곳에 정의', () => expect(STALE_RESTORE_MS).toBe(600000));
+
+  test('오래된 증거(10분 초과): 중단 처리, 종료 시각=증거 시각, estimated=true, 실행 뒤 샘플은 잘린다', () => {
+    const last = START + 60_000;
+    const walk = { ...base, coords: [at(START + 1000), at(last), at(P + 5000), at(P + 9000)] };
+    const r = evaluateRestore(walk, P);
+    expect(r.stale).toBe(true);
+    expect(r.evidenceAt).toBe(last);
+    expect(r.walk.coords.map((c) => c.timestamp)).toEqual([START + 1000, last]);
+    expect(resolveEndedAt(r.walk)).toEqual({ endedAt: last, estimated: true });
+    const rec = buildWalkRecord({ id: 'w', coords: r.walk.coords, startedAt: START, endedAt: last, endedAtEstimated: true });
+    expect(rec.elapsedSeconds).toBe(60);
+    expect(rec.endedAtEstimated).toBe(true);
+    expect(walk.coords).toHaveLength(4); // 원본은 수정하지 않는다
+  });
+
+  test('최근 증거(10분 이하): 이어서 기록', () => {
+    const walk = { ...base, coords: [at(P - 60_000)] };
+    expect(evaluateRestore(walk, P).stale).toBe(false);
+  });
+
+  test('경계: 정확히 10분은 복원, 10분+1ms는 중단', () => {
+    expect(evaluateRestore({ ...base, lastAliveAt: P - STALE_RESTORE_MS }, P).stale).toBe(false);
+    expect(evaluateRestore({ ...base, lastAliveAt: P - STALE_RESTORE_MS - 1 }, P).stale).toBe(true);
+  });
+
+  test('실행 직후 새 샘플만 최근이어도 오래된 증거로 판정', () => {
+    const walk = { ...base, lastAliveAt: START + 5000, coords: [at(P + 1000), at(P + 3000)] };
+    const r = evaluateRestore(walk, P);
+    expect(r.stale).toBe(true);
+    expect(r.evidenceAt).toBe(START + 5000);
+    expect(r.walk.coords).toEqual([]);
+  });
+
+  test('lastAliveAt만 최근이고 샘플은 오래됨 → 복원', () => {
+    const walk = { ...base, lastAliveAt: P - 1000, coords: [at(START + 1000)] };
+    expect(evaluateRestore(walk, P).stale).toBe(false);
+  });
+
+  test('마지막 재개 시각이 증거에 포함된다', () => {
+    const walk = { ...base, pauses: [{ start: START + 1000, end: P - 2000 }] };
+    expect(lastAliveEvidence(walk, P)).toBe(P - 2000);
+    expect(evaluateRestore(walk, P).stale).toBe(false);
+  });
+
+  test('증거가 없으면 startedAt', () => {
+    expect(lastAliveEvidence(base, P)).toBe(START);
+  });
+});

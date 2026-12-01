@@ -1,6 +1,6 @@
 // 산책 세션 규칙 중 화면·React와 무관한 부분(Tracker HomeScreen에만 있던 동작을 순수 함수로 분리).
 // hooks/useWalkSession.js가 이 함수들을 사용하며, 같은 규칙을 __tests__/walkSession.test.js가 검증한다.
-import { SIGNAL_TIMEOUT_MS, buildWalkRecord, hasValidPath, normalizePauses, resolveEndedAt } from '../domain/track';
+import { SIGNAL_TIMEOUT_MS, STALE_RESTORE_MS, buildWalkRecord, hasValidPath, normalizePauses, resolveEndedAt } from '../domain/track';
 
 // 하트비트 루프를 돌려야 하는가. 일시정지 중에는 서비스가 꺼져 있는 것이 정상이라 서비스 확인(lost 판정)을 하지 않는다.
 // 다만 일시정지 요청 뒤 중단을 아직 확인하지 못한 동안(pausePending)과 lost 전환 재시도(lostPending)는 계속 돈다.
@@ -72,4 +72,31 @@ export async function clearWalkRecord(walkId, clearActiveWalk) {
   } catch (e) {
     return { ok: false, message: e?.message ?? '임시 기록을 정리하지 못했습니다.' };
   }
+}
+
+// 앱 실행 때 남아 있던 진행 중 산책(일시정지 아님, 종료 시각 없음)의 마지막 생존 증거 시각(ms).
+// processStartedAt 이후에 네이티브가 새로 수집한 샘플은 이전 산책이 살아 있었다는 증거가 아니므로 제외한다.
+export function lastAliveEvidence(walk, processStartedAt) {
+  const lastResume = Array.isArray(walk.pauses)
+    ? walk.pauses.reduce((max, p) => (p && typeof p.end === 'number' && p.end > max ? p.end : max), walk.startedAt)
+    : walk.startedAt;
+  let evidence = Math.max(walk.startedAt, lastResume, typeof walk.lastAliveAt === 'number' ? walk.lastAliveAt : walk.startedAt);
+  for (const c of Array.isArray(walk.coords) ? walk.coords : []) {
+    if (c && typeof c.timestamp === 'number' && c.timestamp <= processStartedAt && c.timestamp > evidence) {
+      evidence = c.timestamp;
+    }
+  }
+  return evidence;
+}
+
+// 복원 판정(순수 함수). 공백이 STALE_RESTORE_MS를 넘으면 { stale: true, walk }: walk는 생존 증거 시각 이후 샘플을 잘라낸
+// 사본이라 resolveInterruptedWalk가 종료 시각을 증거 시각(estimated=true)으로 계산하고, 저장 거리·시간에 실행 뒤 샘플이
+// 들어가지 않는다. 임시 기록 원본(AsyncStorage)은 건드리지 않는다. 10분 이하면 { stale: false }.
+export function evaluateRestore(walk, processStartedAt, staleMs = STALE_RESTORE_MS) {
+  const evidenceAt = lastAliveEvidence(walk, processStartedAt);
+  if (processStartedAt - evidenceAt <= staleMs) return { stale: false, evidenceAt };
+  const coords = (Array.isArray(walk.coords) ? walk.coords : []).filter(
+    (c) => !(c && typeof c.timestamp === 'number' && c.timestamp > evidenceAt)
+  );
+  return { stale: true, evidenceAt, walk: { ...walk, coords } };
 }

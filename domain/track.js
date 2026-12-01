@@ -11,6 +11,9 @@ export const MIN_HEADING_DISTANCE_M = 4;
 // 보장값이 아니다(앱이 백그라운드·기록 지연이면 더 커질 수 있고, 그 경우에도 endedAtEstimated로 표시된다).
 // 목표를 맞추려고 간격은 3초로 둔다.
 export const ALIVE_HEARTBEAT_MS = 3000;
+// 앱 실행 때 남아 있던 산책의 마지막 생존 증거가 실행 시각보다 이만큼 이상 오래됐으면 이어 기록하지 않고 중단 처리한다
+// (2026-12-01 사용자 결정, 10분). 이 값은 이 파일에서만 정의한다.
+export const STALE_RESTORE_MS = 10 * 60 * 1000;
 export const QUALITY_NO_VALID_PATH = 'no-valid-path'; // 유효 샘플이 2개 미만이라 경로를 측정하지 못한 기록
 export const QUALITY_NO_LOCATION = 'no-location'; // 위치 샘플이 하나도 없는 기록(시간만 저장)
 

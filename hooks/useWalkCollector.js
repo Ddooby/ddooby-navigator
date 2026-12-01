@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import * as Location from 'expo-location';
-import { LOCATION_TASK_NAME } from '../services/locationTask';
+import { LOCATION_TASK_NAME, processStartedAt } from '../services/locationTask';
 import {
   getActiveWalk,
   startActiveWalk,
@@ -21,6 +21,7 @@ import {
   retryPauseStop,
   ensureServiceStopped,
 } from '../services/activeWalk';
+import { evaluateRestore } from '../services/walkSession';
 import { filterValidSegments, normalizePauses, calculateHeading } from '../domain/track';
 
 const TASK_OPTIONS = {
@@ -229,7 +230,12 @@ export default function useWalkCollector() {
           await cleanupService();
           setInterruptedWalk(walk);
         } else if (walk && running) {
-          if (await hasForegroundPermission()) {
+          // 앱 실행으로 네이티브가 수집을 재개했을 뿐 산책은 오래전에 끊겼을 수 있다: 생존 증거가 오래됐으면 이어 기록하지 않는다.
+          const restore = evaluateRestore(walk, processStartedAt);
+          if (restore.stale) {
+            await cleanupService();
+            setInterruptedWalk(restore.walk);
+          } else if (await hasForegroundPermission()) {
             // 프로세스가 죽었다 복원되면 포그라운드 서비스(알림)가 없으므로 다시 띄운다.
             try {
               applyWalk(walk);
