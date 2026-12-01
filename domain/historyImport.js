@@ -25,13 +25,17 @@ export function extractRecords(parsed) {
   return null;
 }
 
-// 목록 정렬·조회용 열 값. id가 없으면 null(잘못된 레코드). 시작 시각은 startedAt, 없으면 date(ISO), 그것도 없으면 null.
+// 목록 정렬·조회용 열 값. id가 없으면 null(잘못된 레코드). 시작 시각은 startedAt, 없으면 date에서 구한다.
+// 주의: 이 프로젝트에서 date(ISO)는 **종료 시각**이다(buildWalkRecord: new Date(endedAt)). 그래서 구 형식은
+// date − duration(초)으로 시작 시각을 보정하고, duration이 없으면 date를 그대로 쓴다. 그것도 없으면 null.
 export function recordMeta(rec) {
   if (!rec || typeof rec !== 'object') return null;
   const id = typeof rec.id === 'string' && rec.id !== '' ? rec.id : typeof rec.id === 'number' ? String(rec.id) : null;
   if (id === null) return null;
   const parsedDate = typeof rec.date === 'string' ? Date.parse(rec.date) : NaN;
-  const startedAt = typeof rec.startedAt === 'number' ? rec.startedAt : Number.isNaN(parsedDate) ? null : parsedDate;
+  const durationMs = typeof rec.duration === 'number' && rec.duration > 0 ? rec.duration * 1000 : 0;
+  const startedAt =
+    typeof rec.startedAt === 'number' ? rec.startedAt : Number.isNaN(parsedDate) ? null : parsedDate - durationMs;
   const endedAt = typeof rec.endedAt === 'number' ? rec.endedAt : null;
   return { id, startedAt, endedAt };
 }
@@ -48,12 +52,14 @@ export function sameRecord(a, b) {
 
 // records: 가져올 원본 레코드, existing: Map(id → 이미 저장된 레코드 객체).
 // 반환: { read, toInsert:[{id,startedAt,endedAt,record}], duplicates, conflicts, invalid }
-//   duplicates: 같은 id·같은 내용(건너뜀), conflicts: 같은 id인데 내용이 다름(덮어쓰지 않고 건너뜀), invalid: id 없음 등.
+//   duplicates: 같은 id·같은 내용(건너뜀), conflicts: 같은 id인데 내용이 다름(덮어쓰지 않고 건너뜀, conflictIds는 그 id 목록 — 좌표 없음),
+//   invalid: id 없음 등.
 export function planImport(records, existing) {
   const seen = new Map(existing);
   const toInsert = [];
   let duplicates = 0;
   let conflicts = 0;
+  const conflictIds = [];
   let invalid = 0;
   for (const rec of records) {
     const meta = recordMeta(rec);
@@ -63,13 +69,16 @@ export function planImport(records, existing) {
     }
     if (seen.has(meta.id)) {
       if (sameRecord(seen.get(meta.id), rec)) duplicates += 1;
-      else conflicts += 1;
+      else {
+        conflicts += 1;
+        conflictIds.push(meta.id);
+      }
       continue;
     }
     seen.set(meta.id, rec);
     toInsert.push({ ...meta, record: rec });
   }
-  return { read: records.length, toInsert, duplicates, conflicts, invalid };
+  return { read: records.length, toInsert, duplicates, conflicts, conflictIds, invalid };
 }
 
 // 넣은 뒤 검증: 가져오기 대상(넣은 것 + 이미 같은 내용으로 있던 것)의 id가 모두 저장소에 있는가.
@@ -87,6 +96,7 @@ export function toStats(plan, { inserted, failed }) {
     skipped: plan.duplicates + plan.conflicts,
     duplicates: plan.duplicates,
     conflicts: plan.conflicts,
+    conflictIds: plan.conflictIds,
     invalid: plan.invalid,
     failed,
   };

@@ -5,7 +5,7 @@
 // 로그·결과에는 건수만 담는다(좌표 없음).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
-import { getDb } from './walkDb';
+import { getDb, beginMigrationGate, endMigrationGate } from './walkDb';
 import {
   SOURCE_NAVIGATOR,
   SOURCE_TRACKER,
@@ -16,6 +16,9 @@ import {
 } from '../domain/historyImport';
 
 export const LEGACY_KEY = '@nav_walks_history';
+// 오류는 종류만 남긴다(메시지에 레코드 내용이 섞일 수 있어 결과·로그에 싣지 않는다).
+const errorKind = (stage, e) => `${stage}:${e?.name ?? 'Error'}`;
+
 export const TRACKER_IMPORT_PATH = ['import', 'tracker-walks.json'];
 
 async function loadExisting(db) {
@@ -65,7 +68,7 @@ export async function migrateAsyncStorageHistory(storage = AsyncStorage) {
   try {
     raw = await storage.getItem(LEGACY_KEY);
   } catch (e) {
-    return { status: 'kept', error: `read: ${e?.message ?? e}` };
+    return { status: 'kept', error: errorKind('read', e) };
   }
   if (raw == null) return { status: 'none' };
   let records;
@@ -83,7 +86,7 @@ export async function migrateAsyncStorageHistory(storage = AsyncStorage) {
     await storage.removeItem(LEGACY_KEY);
     return { status: 'migrated', stats };
   } catch (e) {
-    return { status: 'kept', error: e?.message ?? String(e) };
+    return { status: 'kept', error: errorKind('import', e) };
   }
 }
 
@@ -105,7 +108,7 @@ export async function importTrackerFile(fileOps = defaultFileOps) {
   try {
     text = await fileOps.read();
   } catch (e) {
-    return { status: 'kept', error: `read: ${e?.message ?? e}` };
+    return { status: 'kept', error: errorKind('read', e) };
   }
   if (text == null) return { status: 'none' };
   let records;
@@ -118,11 +121,12 @@ export async function importTrackerFile(fileOps = defaultFileOps) {
   try {
     const db = await getDb();
     const { stats, verified } = await importRecords(db, records, SOURCE_TRACKER);
-    if (!verified || stats.invalid > 0) return { status: 'kept', stats };
+    // 충돌(같은 id·다른 내용)도 파일을 남긴다: 사람이 확인하기 전에 사본을 잃지 않는다(AsyncStorage 이전과 같은 정책).
+    if (!verified || stats.invalid > 0 || stats.conflicts > 0) return { status: 'kept', stats };
     await fileOps.remove();
     return { status: 'imported', stats };
   } catch (e) {
-    return { status: 'kept', error: e?.message ?? String(e) };
+    return { status: 'kept', error: errorKind('import', e) };
   }
 }
 
@@ -132,12 +136,17 @@ let lastResult = null;
 // 앱 시작 때 한 번 호출(여러 번 불려도 한 번만 실행). 항상 resolve한다(실패는 결과에 담긴다).
 export function runHistoryMigration() {
   if (!runPromise) {
+    beginMigrationGate(); // walkStorage의 저장·조회는 이관이 끝날 때까지(실패·kept 포함) 기다린다
     runPromise = (async () => {
-      const asyncStorage = await migrateAsyncStorageHistory();
-      const tracker = await importTrackerFile();
-      lastResult = { asyncStorage, tracker };
-      console.log('[historyImport]', JSON.stringify(lastResult)); // 건수만, 좌표 없음
-      return lastResult;
+      try {
+        const asyncStorage = await migrateAsyncStorageHistory();
+        const tracker = await importTrackerFile();
+        lastResult = { asyncStorage, tracker };
+        console.log('[historyImport]', JSON.stringify(lastResult)); // 건수·충돌 id만, 좌표 없음
+        return lastResult;
+      } finally {
+        endMigrationGate();
+      }
     })();
   }
   return runPromise;

@@ -1,7 +1,8 @@
 // expo-sqlite 대역: walkDb/walkStorage/legacyImport가 쓰는 문장만 해석한다(그 밖의 SQL은 오류).
 // 트랜잭션은 시작 시 행을 복사해 두고, 오류가 나면 되돌린다. hooks.failRun으로 실패를 주입한다.
-const state = { rows: [], version: 0, rowid: 0, opened: 0, tableCreated: false };
-const hooks = { failRun: null };
+const state = { rows: [], version: 0, rowid: 0, opened: 0, tableCreated: false, exclusive: false };
+// beforeRun: 독점 트랜잭션 안의 쓰기 직전에 기다릴 비동기 함수(이관을 느리게 만들어 동시성을 시험한다)
+const hooks = { failRun: null, beforeRun: null };
 
 function reset() {
   state.rows = [];
@@ -9,15 +10,22 @@ function reset() {
   state.rowid = 0;
   state.opened = 0;
   state.tableCreated = false;
+  state.exclusive = false;
   hooks.failRun = null;
+  hooks.beforeRun = null;
 }
 
 const flat = (params) => (params.length === 1 && Array.isArray(params[0]) ? params[0] : params);
 const norm = (sql) => sql.replace(/\s+/g, ' ').trim();
 
-function makeApi() {
+// isTxn=false인 메인 연결은 독점 트랜잭션 중 쓰기가 'database is locked'로 거부된다(expo-sqlite 문서 동작).
+function makeApi(isTxn = false) {
+  const checkLock = () => {
+    if (!isTxn && state.exclusive) throw new Error('database is locked');
+  };
   const api = {
     async execAsync(source) {
+      checkLock();
       const sql = norm(source);
       if (/CREATE TABLE IF NOT EXISTS walks/.test(sql)) state.tableCreated = true;
       const m = /PRAGMA user_version = (\d+)/.exec(sql);
@@ -49,6 +57,8 @@ function makeApi() {
     async runAsync(source, ...params) {
       const sql = norm(source);
       const p = flat(params);
+      checkLock();
+      if (isTxn && hooks.beforeRun) await hooks.beforeRun(sql, p);
       if (hooks.failRun && hooks.failRun(sql, p)) throw new Error('fake sqlite run fail');
       if (sql.startsWith('INSERT OR IGNORE INTO walks')) {
         const [id, startedAt, endedAt, src, record, importedAt] = p;
@@ -66,13 +76,16 @@ function makeApi() {
     },
     async withExclusiveTransactionAsync(task) {
       const snapshot = { rows: state.rows.map((r) => ({ ...r })), version: state.version, rowid: state.rowid };
+      state.exclusive = true;
       try {
-        await task(api);
+        await task(makeApi(true));
       } catch (e) {
         state.rows = snapshot.rows;
         state.version = snapshot.version;
         state.rowid = snapshot.rowid;
         throw e;
+      } finally {
+        state.exclusive = false;
       }
     },
   };

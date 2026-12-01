@@ -1,6 +1,27 @@
 jest.mock('@react-native-async-storage/async-storage', () => require('./helpers/fakeAsyncStorage'));
 jest.mock('expo-sqlite', () => require('./helpers/fakeSqlite'));
-jest.mock('expo-file-system', () => ({ File: class {}, Paths: { document: 'file:///doc' } }));
+// File 대역: 생성 인자를 기록하고 exists/text()/delete()를 호출 기록과 함께 흉내 낸다(defaultFileOps 어댑터 시험용).
+jest.mock('expo-file-system', () => {
+  const fs = { exists: false, content: '', calls: [], uris: [] };
+  class File {
+    constructor(...parts) {
+      fs.uris.push(parts);
+    }
+    get exists() {
+      fs.calls.push('exists');
+      return fs.exists;
+    }
+    async text() {
+      fs.calls.push('text');
+      return fs.content;
+    }
+    delete() {
+      fs.calls.push('delete');
+      fs.exists = false;
+    }
+  }
+  return { File, Paths: { document: 'file:///doc' }, __fs: fs };
+});
 
 const asyncFake = require('./helpers/fakeAsyncStorage');
 const sq = require('./helpers/fakeSqlite');
@@ -87,12 +108,13 @@ describe('판정(순수 함수)', () => {
     expect(H.extractRecords(null)).toBeNull();
   });
 
-  test('recordMeta: 구 형식은 date로 정렬 값을 만든다, id 없으면 null', () => {
+  test('recordMeta: 구 형식은 date(종료 시각)에서 duration을 빼 시작 시각을 만든다, id 없으면 null', () => {
     expect(H.recordMeta(oldRec('o', '2026-11-01T00:00:00.000Z'))).toEqual({
       id: 'o',
-      startedAt: Date.parse('2026-11-01T00:00:00.000Z'),
+      startedAt: Date.parse('2026-11-01T00:00:00.000Z') - 5000, // oldRec의 duration=5초
       endedAt: null,
     });
+    expect(H.recordMeta({ id: 'n', date: '2026-11-01T00:00:00.000Z' }).startedAt).toBe(Date.parse('2026-11-01T00:00:00.000Z'));
     expect(H.recordMeta({ date: 'x' })).toBeNull();
     expect(H.recordMeta({ id: 7 })).toMatchObject({ id: '7' });
   });
@@ -203,8 +225,11 @@ describe('Tracker 파일 가져오기', () => {
 
   test('id가 Navigator 기록과 겹치고 내용이 다르면 덮어쓰지 않고 건수만 남긴다', async () => {
     await W.saveWalk(rec('t0', 1_000_000, { distance: 123 }));
-    const r = await L.importTrackerFile(fileOps(JSON.stringify(tracker36())));
-    expect(r.stats).toMatchObject({ inserted: 35, conflicts: 1, skipped: 1 });
+    const removed = [];
+    const r = await L.importTrackerFile(fileOps(JSON.stringify(tracker36()), removed));
+    expect(r.stats).toMatchObject({ inserted: 35, conflicts: 1, skipped: 1, conflictIds: ['t0'] });
+    expect(r.status).toBe('kept'); // 충돌이 있으면 사람이 확인하기 전에 가져오기 사본을 지우지 않는다
+    expect(removed).toHaveLength(0);
     const kept = (await W.getWalks()).find((w) => w.id === 't0');
     expect(kept.distance).toBe(123);
     expect(sq.state.rows.find((x) => x.id === 't0').source).toBe('navigator');
@@ -250,5 +275,103 @@ describe('시작 때 실행', () => {
     expect(JSON.stringify(spy.mock.calls)).not.toMatch(/latitude|longitude|coords/);
     expect(L.getLastImportResult()).toBe(r1);
     spy.mockRestore();
+  });
+});
+
+describe('이관 게이트·잠금(NAV-05 후속 5b)', () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  test('대역: 독점 트랜잭션 중 메인 연결의 쓰기는 database is locked로 거부된다', async () => {
+    const db = await require('../services/walkDb').getDb();
+    let release;
+    const hold = new Promise((r) => (release = r));
+    const txn = db.withExclusiveTransactionAsync(async () => {
+      await hold;
+    });
+    await expect(db.runAsync('DELETE FROM walks WHERE id = ?', 'x')).rejects.toThrow('database is locked');
+    release();
+    await txn;
+    await expect(db.runAsync('DELETE FROM walks WHERE id = ?', 'x')).resolves.toBeDefined();
+  });
+
+  test('이관 중 saveWalk는 이관이 끝난 뒤에 실행되고 잠금 오류 없이 저장된다', async () => {
+    asyncFake.store.set(L.LEGACY_KEY, JSON.stringify([rec('a', 1000), rec('b', 2000), rec('c', 3000)]));
+    sq.hooks.beforeRun = () => sleep(15); // 이관 삽입을 느리게
+    const migration = L.runHistoryMigration();
+    const save = W.saveWalk(rec('new', 9000)); // 이관이 진행되는 동안 호출
+    const has = W.hasWalk('a'); // 게이트 때문에 이관 뒤에 평가된다
+    await Promise.all([migration, save]);
+    expect(await has).toBe(true);
+    expect(sq.state.rows.map((r) => r.id)).toEqual(['a', 'b', 'c', 'new']); // 저장이 이관 뒤로 정렬
+    expect((await W.getWalks()).map((w) => w.id)).toEqual(['new', 'c', 'b', 'a']);
+  });
+
+  test('이관이 실패(kept)해도 게이트는 풀려 저장이 막히지 않는다', async () => {
+    asyncFake.store.set(L.LEGACY_KEY, JSON.stringify([rec('a', 1000)]));
+    sq.hooks.failRun = (sql) => sql.startsWith('INSERT') && sq.state.rows.length === 0 && !sq.state.failedOnce && (sq.state.failedOnce = true);
+    const migration = L.runHistoryMigration();
+    const save = W.saveWalk(rec('new', 9000));
+    const r = await migration;
+    await save;
+    expect(r.asyncStorage.status).toBe('kept');
+    expect(sq.state.rows.map((x) => x.id)).toEqual(['new']);
+  });
+
+  test('DB를 열 때 busy_timeout을 설정한다', async () => {
+    const calls = [];
+    const orig = sq.openDatabaseAsync;
+    const SQLite = require('expo-sqlite');
+    const spy = jest.spyOn(SQLite, 'openDatabaseAsync').mockImplementation(async () => {
+      const api = await orig();
+      const exec = api.execAsync;
+      api.execAsync = async (src) => {
+        calls.push(src);
+        return exec(src);
+      };
+      return api;
+    });
+    await W.getWalks();
+    expect(calls[0]).toBe('PRAGMA busy_timeout = 5000');
+    spy.mockRestore();
+  });
+});
+
+describe('기본 파일 어댑터(expo-file-system File)', () => {
+  const fs = require('expo-file-system').__fs;
+  beforeEach(() => {
+    fs.exists = false;
+    fs.content = '';
+    fs.calls.length = 0;
+    fs.uris.length = 0;
+  });
+
+  test('파일이 없으면 exists만 확인하고 none', async () => {
+    expect((await L.importTrackerFile()).status).toBe('none');
+    expect(fs.calls).toEqual(['exists']);
+    expect(fs.uris[0]).toEqual(['file:///doc', 'import', 'tracker-walks.json']);
+  });
+
+  test('있으면 text()로 읽고 성공 뒤 delete()를 호출한다', async () => {
+    fs.exists = true;
+    fs.content = JSON.stringify([rec('a', 1000)]);
+    const r = await L.importTrackerFile();
+    expect(r.status).toBe('imported');
+    expect(fs.calls).toEqual(['exists', 'text', 'delete']);
+  });
+
+  test('깨진 파일이면 delete()를 호출하지 않는다', async () => {
+    fs.exists = true;
+    fs.content = '{bad';
+    expect((await L.importTrackerFile()).status).toBe('kept');
+    expect(fs.calls).not.toContain('delete');
+  });
+});
+
+describe('오류 정규화', () => {
+  test('삽입 오류 메시지는 결과에 실리지 않고 종류만 남는다', async () => {
+    sq.hooks.failRun = (sql) => sql.startsWith('INSERT');
+    const r = await L.importTrackerFile(fileOps(JSON.stringify([rec('z', 1)])));
+    expect(r.error).toBe('import:Error');
+    expect(JSON.stringify(r)).not.toMatch(/fake sqlite/);
   });
 });
