@@ -175,7 +175,8 @@ export function calculateSpeedKmh(distanceMeters, elapsedSeconds) {
 // 산책에서도 추정 오차를 줄인다.
 export function resolveEndedAt(walk) {
   if (typeof walk.endedAt === 'number') {
-    return { endedAt: Math.max(walk.startedAt, walk.endedAt), estimated: false };
+    // 중단 판정(오래된 산책 복원)이 영속화한 종료 시각은 추정 표지(endedAtEstimated)를 함께 되살린다.
+    return { endedAt: Math.max(walk.startedAt, walk.endedAt), estimated: walk.endedAtEstimated === true };
   }
   const last = Array.isArray(walk.coords) ? walk.coords[walk.coords.length - 1] : null;
   const lastTs = last && typeof last.timestamp === 'number' ? last.timestamp : walk.startedAt;
@@ -188,6 +189,21 @@ export function resolveEndedAt(walk) {
     ? walk.pauses.reduce((max, p) => (p && typeof p.end === 'number' && p.end > max ? p.end : max), walk.startedAt)
     : walk.startedAt;
   return { endedAt: Math.max(walk.startedAt, lastTs, alive, pausedAt, lastResume), estimated: true };
+}
+
+// 추정 종료(endedAtEstimated)인 산책은 종료 시각 뒤에 들어온 샘플(앱 실행 뒤 네이티브가 이어 붙인 수집 등)을 거리·시간·경로에서
+// 뺀다. 지우지 않고 trailingSamples로 따로 보존한다(원본 그대로). 추정이 아니거나 뒤 샘플이 없으면 같은 객체를 돌려준다.
+// timestamp가 없는 샘플은 그대로 coords에 둔다.
+export function cutWalkAtEnd(walk, endedAt, estimated) {
+  if (!estimated || !Array.isArray(walk?.coords)) return walk;
+  const coords = [];
+  const trailing = [];
+  for (const c of walk.coords) {
+    if (c && typeof c.timestamp === 'number' && c.timestamp > endedAt) trailing.push(c);
+    else coords.push(c);
+  }
+  if (trailing.length === 0) return walk;
+  return { ...walk, coords, trailingSamples: trailing };
 }
 
 // 새 이력 레코드. coords는 필터 없는 원본, distance/duration은 이전 화면 호환용 별칭.
@@ -206,6 +222,7 @@ export function buildWalkRecord({
   endedAtEstimated = false,
   pauses = [],
   pausedAt,
+  trailingSamples = [],
 }) {
   const closedPauses = normalizePauses(pauses, pausedAt, endedAt);
   const distanceMeters = calculateValidDistance(coords, closedPauses);
@@ -231,6 +248,8 @@ export function buildWalkRecord({
     calcVersion: CALC_VERSION,
     ...(closedPauses.length > 0 ? { pauses: closedPauses } : {}),
     ...(endedAtEstimated ? { endedAtEstimated: true } : {}),
+    // 추정 종료 시각 뒤에 들어와 거리·시간에서 뺀 원본 샘플(좌표). 계산·화면에는 쓰지 않는다.
+    ...(trailingSamples.length > 0 ? { trailingSamples } : {}),
     ...(quality ? { quality } : {}),
   };
 }

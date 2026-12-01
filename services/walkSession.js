@@ -58,6 +58,7 @@ export async function persistWalkOnce({ walk, endedAt, estimated = false }, { ha
       endedAt,
       endedAtEstimated: estimated,
       pauses: walk.pauses,
+      trailingSamples: walk.trailingSamples,
       pausedAt: walk.pausedAt, // 일시정지 상태로 종료했으면 종료 시각까지 일시정지로 본다
     })
   );
@@ -74,29 +75,50 @@ export async function clearWalkRecord(walkId, clearActiveWalk) {
   }
 }
 
-// 앱 실행 때 남아 있던 진행 중 산책(일시정지 아님, 종료 시각 없음)의 마지막 생존 증거 시각(ms).
-// processStartedAt 이후에 네이티브가 새로 수집한 샘플은 이전 산책이 살아 있었다는 증거가 아니므로 제외한다.
-export function lastAliveEvidence(walk, processStartedAt) {
-  const lastResume = Array.isArray(walk.pauses)
-    ? walk.pauses.reduce((max, p) => (p && typeof p.end === 'number' && p.end > max ? p.end : max), walk.startedAt)
-    : walk.startedAt;
-  let evidence = Math.max(walk.startedAt, lastResume, typeof walk.lastAliveAt === 'number' ? walk.lastAliveAt : walk.startedAt);
+// 앱 실행 때 남아 있던 진행 중 산책(일시정지 아님, 종료 시각 없음)의 연속성 판정(순수 함수).
+// startedAt·일시정지 시작/재개 시각·lastAliveAt·샘플 timestamp를 시간순으로 놓고, 인접 간격(일시정지 구간 제외)이
+// staleMs를 넘는 "첫 지점"을 중단 지점으로 본다. 마지막 증거부터 now까지의 간격도 같은 기준이다.
+// 앱 실행 직전·직후에 네이티브가 이어 붙인 샘플이 있어도 그 앞의 공백이 그대로 잡힌다(프로세스 시작 시각에 의존하지 않는다).
+// 반환: { stale:false } | { stale:true, endedAt }(endedAt = 중단 직전 증거 시각, 이 뒤 샘플은 호출자가 따로 보존).
+export function evaluateRestore(walk, now, staleMs = STALE_RESTORE_MS) {
+  const pauseList = normalizePauses(walk.pauses, undefined, undefined);
+  const points = [walk.startedAt];
+  if (typeof walk.lastAliveAt === 'number') points.push(walk.lastAliveAt);
+  for (const p of pauseList) points.push(p.start, p.end);
   for (const c of Array.isArray(walk.coords) ? walk.coords : []) {
-    if (c && typeof c.timestamp === 'number' && c.timestamp <= processStartedAt && c.timestamp > evidence) {
-      evidence = c.timestamp;
-    }
+    if (c && typeof c.timestamp === 'number' && c.timestamp >= walk.startedAt) points.push(c.timestamp);
   }
-  return evidence;
+  points.sort((a, b) => a - b);
+  const pausedWithin = (a, b) => {
+    let sum = 0;
+    for (const p of pauseList) sum += Math.max(0, Math.min(p.end, b) - Math.max(p.start, a));
+    return sum;
+  };
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (b - a - pausedWithin(a, b) > staleMs) return { stale: true, endedAt: a };
+  }
+  const last = points[points.length - 1];
+  if (now - last - pausedWithin(last, now) > staleMs) return { stale: true, endedAt: last };
+  return { stale: false };
 }
 
-// 복원 판정(순수 함수). 공백이 STALE_RESTORE_MS를 넘으면 { stale: true, walk }: walk는 생존 증거 시각 이후 샘플을 잘라낸
-// 사본이라 resolveInterruptedWalk가 종료 시각을 증거 시각(estimated=true)으로 계산하고, 저장 거리·시간에 실행 뒤 샘플이
-// 들어가지 않는다. 임시 기록 원본(AsyncStorage)은 건드리지 않는다. 10분 이하면 { stale: false }.
-export function evaluateRestore(walk, processStartedAt, staleMs = STALE_RESTORE_MS) {
-  const evidenceAt = lastAliveEvidence(walk, processStartedAt);
-  if (processStartedAt - evidenceAt <= staleMs) return { stale: false, evidenceAt };
-  const coords = (Array.isArray(walk.coords) ? walk.coords : []).filter(
-    (c) => !(c && typeof c.timestamp === 'number' && c.timestamp > evidenceAt)
-  );
-  return { stale: true, evidenceAt, walk: { ...walk, coords } };
+// 오래된 산책 중단 처리 순서: ① 판정 결과(종료 시각·추정 표지)를 임시 기록에 저장 → ② 서비스 정리 → ③ 중단 산책 전환.
+// 저장을 먼저 하므로 정리 도중 앱이 죽거나 "나중에"를 눌러도 다음 실행이 같은 종료 시각·추정 표지로 이어진다.
+// 저장이 실패해도 메모리 사본으로 이어 가고(경고), 정리가 확인되지 않으면 outcome='cleanup-pending'으로 호출자가 재시도하게 한다.
+// markEnded(id, endedAt, { estimated }) → { endedAt } | null, cleanupService() → 중단 확인 여부.
+export async function restoreStaleWalk({ walk, endedAt, markEnded, cleanupService, onWarn = () => {} }) {
+  let persisted = endedAt;
+  try {
+    const marked = await markEnded(walk.id, endedAt, { estimated: true });
+    if (marked && typeof marked.endedAt === 'number') persisted = marked.endedAt;
+  } catch (e) {
+    onWarn(e);
+  }
+  const stopped = await cleanupService();
+  return {
+    outcome: stopped ? 'interrupted' : 'cleanup-pending',
+    walk: { ...walk, endedAt: persisted, endedAtEstimated: true },
+  };
 }

@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import * as Location from 'expo-location';
-import { LOCATION_TASK_NAME, processStartedAt } from '../services/locationTask';
+import { LOCATION_TASK_NAME } from '../services/locationTask';
 import {
   getActiveWalk,
   startActiveWalk,
@@ -12,6 +12,7 @@ import {
   subscribeActiveWalk,
   cleanupOrphanSamples,
   finishCollection,
+  markActiveWalkEnded,
   heartbeatStep,
   beatIfServiceAlive,
   mergeSamples,
@@ -21,7 +22,7 @@ import {
   retryPauseStop,
   ensureServiceStopped,
 } from '../services/activeWalk';
-import { evaluateRestore } from '../services/walkSession';
+import { evaluateRestore, restoreStaleWalk } from '../services/walkSession';
 import { filterValidSegments, normalizePauses, calculateHeading } from '../domain/track';
 
 const TASK_OPTIONS = {
@@ -164,6 +165,7 @@ export default function useWalkCollector() {
   const opChainRef = useRef(Promise.resolve());
   const lostPendingRef = useRef(false); // lost 확인 후 전환(임시 기록 읽기)이 끝나지 않은 상태
   const lostWalkIdRef = useRef(null); // 그 전환이 속한 산책 id(재시도는 이 id에만 작용)
+  const staleRetryRef = useRef(false); // 오래된 산책 중단 처리에서 서비스 정리가 확인되지 않아 재시도 중(정리가 확인돼야 전환 완료)
   const opPendingRef = useRef(0); // 진행 중인 시작·복원·종료 작업 수(하트비트는 이 동안 건너뛴다)
 
   // 시작·복원·종료를 한 번에 하나씩만 실행한다.
@@ -230,11 +232,27 @@ export default function useWalkCollector() {
           await cleanupService();
           setInterruptedWalk(walk);
         } else if (walk && running) {
-          // 앱 실행으로 네이티브가 수집을 재개했을 뿐 산책은 오래전에 끊겼을 수 있다: 생존 증거가 오래됐으면 이어 기록하지 않는다.
-          const restore = evaluateRestore(walk, processStartedAt);
+          // 앱 실행으로 네이티브가 수집을 재개했을 뿐 산책은 오래전에 끊겼을 수 있다: 기록의 연속성이 10분 넘게 끊긴 지점이
+          // 있으면 이어 기록하지 않는다. 순서: 판정 결과 저장 → 서비스 정리 → 중단 산책 전환(services/walkSession.js restoreStaleWalk).
+          const restore = evaluateRestore(walk, Date.now());
           if (restore.stale) {
-            await cleanupService();
-            setInterruptedWalk(restore.walk);
+            const stale = await restoreStaleWalk({
+              walk,
+              endedAt: restore.endedAt,
+              markEnded: markActiveWalkEnded,
+              cleanupService,
+              onWarn: (e) => console.warn('[useLocation] stale mark failed', e?.message ?? e),
+            });
+            if (!mountedRef.current) return;
+            if (stale.outcome === 'interrupted') {
+              setInterruptedWalk(stale.walk);
+            } else {
+              // 서비스 중단을 확인하지 못했다: 기존 lost-pending 경로로 보내 하트비트가 정리를 재시도한다(성공하면 중단 산책 전환).
+              staleRetryRef.current = true;
+              lostWalkIdRef.current = walk.id;
+              lostPendingRef.current = true;
+              setLostPending(true);
+            }
           } else if (await hasForegroundPermission()) {
             // 프로세스가 죽었다 복원되면 포그라운드 서비스(알림)가 없으므로 다시 띄운다.
             try {
@@ -430,6 +448,7 @@ export default function useWalkCollector() {
   const clearLostPending = useCallback(() => {
     lostPendingRef.current = false;
     lostWalkIdRef.current = null;
+    staleRetryRef.current = false;
     setLostPending(false);
   }, []);
 
@@ -476,7 +495,11 @@ export default function useWalkCollector() {
           lostWalkId: lostWalkIdRef.current ?? undefined,
           walkId: walkIdRef.current ?? undefined,
           ...probes,
-          cleanupService,
+          cleanupService: async () => {
+            const stopped = await cleanupService();
+            // 오래된 산책 중단 처리 재시도: 중단이 확인될 때까지 lost-pending으로 남긴다(정리 결과를 무시하지 않는다).
+            if (!stopped && staleRetryRef.current) throw new Error('service-not-stopped');
+          },
           onLostDetected: (id) => {
             lostWalkIdRef.current = id ?? null; // 재시도를 이 산책 id로 한정
             lostPendingRef.current = true;
@@ -493,7 +516,8 @@ export default function useWalkCollector() {
         // 읽기·정리까지 성공했을 때만 전환을 완료한다.
         clearLostPending();
         const { walk } = result;
-        if (mountedRef.current && walk && walk.endedAt === undefined) setInterruptedWalk(walk);
+        // 종료 시각이 없거나(서비스가 끊긴 산책), 오래된 산책 판정으로 추정 종료 시각이 영속화된 산책이면 중단 산책으로 넘긴다.
+        if (mountedRef.current && walk && (walk.endedAt === undefined || walk.endedAtEstimated === true)) setInterruptedWalk(walk);
         return 'lost';
       });
     },

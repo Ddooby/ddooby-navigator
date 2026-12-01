@@ -18,6 +18,7 @@ import {
   calculateSpeedKmh,
   sumSegmentsDistance,
   buildWalkRecord,
+  cutWalkAtEnd,
 } from '../domain/track';
 import {
   shouldRunHeartbeat,
@@ -139,7 +140,9 @@ export default function useWalkSession() {
 
   // 저장/버리기 대기 상태를 만든다. 저장은 끝났는데 임시 기록만 남은 경우는 다시 묻지 않고 정리만 한다.
   const preparePending = useCallback(
-    async (walk, endedAt, estimated, kind) => {
+    async (walkIn, endedAt, estimated, kind) => {
+      // 추정 종료 시각 뒤 샘플(앱 실행 뒤 이어 붙은 수집 등)은 거리·시간에서 빼고 trailingSamples로 따로 보존한다.
+      const walk = cutWalkAtEnd(walkIn, endedAt, estimated);
       setBusyFlag(true);
       try {
         if (await hasWalk(walk.id)) {

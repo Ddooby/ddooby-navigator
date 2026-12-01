@@ -161,60 +161,153 @@ describe('저장 멱등성·정리 재시도', () => {
   });
 });
 
-describe('오래된 산책 복원 판정(NAV-05 후속 4)', () => {
-  const { lastAliveEvidence, evaluateRestore } = require('../services/walkSession');
-  const { STALE_RESTORE_MS, resolveEndedAt, buildWalkRecord } = require('../domain/track');
+describe('오래된 산책 복원 판정: 연속성(NAV-05 후속 4b)', () => {
+  const { evaluateRestore, restoreStaleWalk, persistWalkOnce: persist } = require('../services/walkSession');
+  const { STALE_RESTORE_MS, resolveEndedAt, buildWalkRecord, cutWalkAtEnd } = require('../domain/track');
+  const A = require('../services/activeWalk');
   const START = 1_000_000_000_000;
-  const P = START + 10 * 3600 * 1000; // 프로세스 시작 시각
-  const at = (ms) => ({ latitude: 37, longitude: 127, timestamp: ms, accuracy: 5 });
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const NOW = START + 7 * HOUR;
+  const at = (ms) => ({ latitude: 1, longitude: 2, timestamp: ms, accuracy: 5 });
   const base = { id: 'w', startedAt: START, coords: [] };
+
+  beforeEach(() => {
+    fake.reset();
+    require('./helpers/fakeSqlite').reset();
+  });
 
   test('기준은 10분 한 곳에 정의', () => expect(STALE_RESTORE_MS).toBe(600000));
 
-  test('오래된 증거(10분 초과): 중단 처리, 종료 시각=증거 시각, estimated=true, 실행 뒤 샘플은 잘린다', () => {
-    const last = START + 60_000;
-    const walk = { ...base, coords: [at(START + 1000), at(last), at(P + 5000), at(P + 9000)] };
-    const r = evaluateRestore(walk, P);
-    expect(r.stale).toBe(true);
-    expect(r.evidenceAt).toBe(last);
-    expect(r.walk.coords.map((c) => c.timestamp)).toEqual([START + 1000, last]);
-    expect(resolveEndedAt(r.walk)).toEqual({ endedAt: last, estimated: true });
-    const rec = buildWalkRecord({ id: 'w', coords: r.walk.coords, startedAt: START, endedAt: last, endedAtEstimated: true });
-    expect(rec.elapsedSeconds).toBe(60);
-    expect(rec.endedAtEstimated).toBe(true);
-    expect(walk.coords).toHaveLength(4); // 원본은 수정하지 않는다
+  test('실행 직전(P-1.5초) 샘플이 있어도 6시간 공백을 잡는다', () => {
+    const walk = { ...base, lastAliveAt: START + 5000, coords: [at(START + 2000), at(NOW - 1500), at(NOW - 500)] };
+    expect(evaluateRestore(walk, NOW)).toEqual({ stale: true, endedAt: START + 5000 });
   });
 
-  test('최근 증거(10분 이하): 이어서 기록', () => {
-    const walk = { ...base, coords: [at(P - 60_000)] };
-    expect(evaluateRestore(walk, P).stale).toBe(false);
+  test('실행 직후 새 샘플만 최근이어도 잡는다', () => {
+    const walk = { ...base, coords: [at(START + 1000), at(NOW + 1000), at(NOW + 3000)] };
+    expect(evaluateRestore(walk, NOW + 3500)).toEqual({ stale: true, endedAt: START + 1000 });
   });
 
-  test('경계: 정확히 10분은 복원, 10분+1ms는 중단', () => {
-    expect(evaluateRestore({ ...base, lastAliveAt: P - STALE_RESTORE_MS }, P).stale).toBe(false);
-    expect(evaluateRestore({ ...base, lastAliveAt: P - STALE_RESTORE_MS - 1 }, P).stale).toBe(true);
+  test('중간에 10분 넘는 정지가 있으면 첫 공백에서 끊는다(뒤 샘플은 호출자가 보존)', () => {
+    const walk = {
+      ...base,
+      coords: [at(START + 1000), at(START + 60 * 1000), at(START + 60 * 1000 + 30 * MIN), at(START + 31 * MIN)],
+    };
+    expect(evaluateRestore(walk, START + 32 * MIN)).toEqual({ stale: true, endedAt: START + 60 * 1000 });
   });
 
-  test('실행 직후 새 샘플만 최근이어도 오래된 증거로 판정', () => {
-    const walk = { ...base, lastAliveAt: START + 5000, coords: [at(P + 1000), at(P + 3000)] };
-    const r = evaluateRestore(walk, P);
-    expect(r.stale).toBe(true);
-    expect(r.evidenceAt).toBe(START + 5000);
-    expect(r.walk.coords).toEqual([]);
+  test('마지막 증거부터 지금까지의 간격도 판정한다', () => {
+    const walk = { ...base, coords: [at(START + 1000), at(START + 2000)] };
+    expect(evaluateRestore(walk, START + 2000 + STALE_RESTORE_MS)).toEqual({ stale: false });
+    expect(evaluateRestore(walk, START + 2000 + STALE_RESTORE_MS + 1)).toEqual({ stale: true, endedAt: START + 2000 });
   });
 
-  test('lastAliveAt만 최근이고 샘플은 오래됨 → 복원', () => {
-    const walk = { ...base, lastAliveAt: P - 1000, coords: [at(START + 1000)] };
-    expect(evaluateRestore(walk, P).stale).toBe(false);
+  test('경계: 간격 정확히 10분은 복원, 10분+1ms는 중단', () => {
+    const ok = { ...base, coords: [at(START), at(START + STALE_RESTORE_MS)] };
+    const bad = { ...base, coords: [at(START), at(START + STALE_RESTORE_MS + 1)] };
+    expect(evaluateRestore(ok, START + STALE_RESTORE_MS)).toEqual({ stale: false });
+    expect(evaluateRestore(bad, START + STALE_RESTORE_MS + 1)).toEqual({ stale: true, endedAt: START });
   });
 
-  test('마지막 재개 시각이 증거에 포함된다', () => {
-    const walk = { ...base, pauses: [{ start: START + 1000, end: P - 2000 }] };
-    expect(lastAliveEvidence(walk, P)).toBe(P - 2000);
-    expect(evaluateRestore(walk, P).stale).toBe(false);
+  test('lastAliveAt만 최근이고 샘플은 오래됨 → 복원, 단 startedAt~lastAliveAt 사이 공백이 크면 중단', () => {
+    expect(evaluateRestore({ ...base, lastAliveAt: NOW - 1000, startedAt: NOW - 5 * MIN, coords: [] }, NOW)).toEqual({
+      stale: false,
+    });
+    expect(evaluateRestore({ ...base, lastAliveAt: NOW - 1000, coords: [at(START + 1000)] }, NOW)).toEqual({
+      stale: true,
+      endedAt: START + 1000,
+    });
   });
 
-  test('증거가 없으면 startedAt', () => {
-    expect(lastAliveEvidence(base, P)).toBe(START);
+  test('일시정지 구간 안의 긴 간격은 공백이 아니다', () => {
+    const walk = {
+      ...base,
+      pauses: [{ start: START + 60 * 1000, end: START + 60 * 1000 + 2 * HOUR }],
+      coords: [at(START + 1000), at(START + 50 * 1000), at(START + 2 * HOUR + 70 * 1000)],
+    };
+    expect(evaluateRestore(walk, START + 2 * HOUR + 80 * 1000)).toEqual({ stale: false });
+  });
+
+  test('일시정지 시작 직전 샘플이 10분 넘게 앞서도 일시정지 시각이 증거라 공백은 그 앞만 센다', () => {
+    const walk = { ...base, pauses: [{ start: START + 30 * MIN, end: START + 3 * HOUR }], coords: [at(START + 1000)] };
+    // START+1s ~ pause start(START+30min) 29분 59초 → 공백
+    expect(evaluateRestore(walk, START + 3 * HOUR + 1000)).toEqual({ stale: true, endedAt: START + 1000 });
+  });
+
+  test('restoreStaleWalk 순서: 저장 → 서비스 정리 → 전환, 정리가 확인되지 않으면 cleanup-pending', async () => {
+    const log = [];
+    const markEnded = async (id, endedAt, opts) => {
+      log.push(['mark', id, endedAt, opts.estimated]);
+      return { endedAt, created: true };
+    };
+    const ok = await restoreStaleWalk({
+      walk: base,
+      endedAt: START + 5,
+      markEnded,
+      cleanupService: async () => (log.push(['cleanup']), true),
+    });
+    expect(log).toEqual([['mark', 'w', START + 5, true], ['cleanup']]);
+    expect(ok).toMatchObject({ outcome: 'interrupted', walk: { endedAt: START + 5, endedAtEstimated: true } });
+    const pending = await restoreStaleWalk({ walk: base, endedAt: START + 5, markEnded, cleanupService: async () => false });
+    expect(pending.outcome).toBe('cleanup-pending');
+    const warned = [];
+    const markFail = await restoreStaleWalk({
+      walk: base,
+      endedAt: START + 5,
+      markEnded: async () => {
+        throw new Error('disk');
+      },
+      cleanupService: async () => true,
+      onWarn: (e) => warned.push(e.message),
+    });
+    expect(markFail.outcome).toBe('interrupted');
+    expect(warned).toEqual(['disk']);
+  });
+
+  test('"나중에" 뒤 재조회해도 같은 종료 시각·추정 표지·같은 절단이 나온다', async () => {
+    await A.startActiveWalk({ id: 'w', startedAt: START }, [at(START + 1000)]);
+    await A.appendActiveSamples([at(START + 2000)], 'b1');
+    await A.appendActiveSamples([at(NOW + 1000), at(NOW + 3000)], 'b2'); // 실행 뒤 이어 붙은 수집
+    const first = await A.getActiveWalk();
+    const verdict = evaluateRestore(first, NOW + 3500);
+    expect(verdict).toEqual({ stale: true, endedAt: START + 2000 });
+    await A.markActiveWalkEnded('w', verdict.endedAt, { estimated: true });
+    const again = await A.getActiveWalk(); // 다음 실행의 !running 분기가 읽는 값
+    expect(again).toMatchObject({ endedAt: START + 2000, endedAtEstimated: true });
+    const { endedAt, estimated } = resolveInterruptedWalk(again);
+    expect({ endedAt, estimated }).toEqual({ endedAt: START + 2000, estimated: true });
+    const cut = cutWalkAtEnd(again, endedAt, estimated);
+    expect(cut.coords.map((c) => c.timestamp)).toEqual([START + 1000, START + 2000]);
+    expect(cut.trailingSamples.map((c) => c.timestamp)).toEqual([NOW + 1000, NOW + 3000]);
+    // 저장 레코드: 거리·시간은 절단 기준, 뒤 샘플은 trailingSamples로 보존, sqlite record에도 들어간다
+    await persist({ walk: cut, endedAt, estimated }, { hasWalk: W.hasWalk, saveWalk: W.saveWalk });
+    const [rec] = await W.getWalks();
+    expect(rec).toMatchObject({ endedAt: START + 2000, endedAtEstimated: true, elapsedSeconds: 2 });
+    expect(rec.coords).toHaveLength(2);
+    expect(rec.trailingSamples).toHaveLength(2);
+    expect(JSON.parse(require('./helpers/fakeSqlite').state.rows[0].record).trailingSamples).toHaveLength(2);
+  });
+
+  test('사용자 종료 시각(추정 아님)은 샘플을 자르지 않고 trailingSamples도 없다', () => {
+    const walk = { ...base, endedAt: START + 5000, coords: [at(START + 1000), at(START + 9000)] };
+    expect(resolveEndedAt(walk)).toEqual({ endedAt: START + 5000, estimated: false });
+    expect(cutWalkAtEnd(walk, START + 5000, false)).toBe(walk);
+    expect(buildWalkRecord({ id: 'w', coords: walk.coords, startedAt: START, endedAt: START + 5000 })).not.toHaveProperty(
+      'trailingSamples'
+    );
+  });
+
+  test('markActiveWalkEnded 기본 호출은 추정 표지를 쓰지 않고, 종료 취소(clearActiveWalkEnded)는 표지도 지운다', async () => {
+    await A.startActiveWalk({ id: 'w', startedAt: START }, []);
+    await A.markActiveWalkEnded('w', START + 10);
+    expect((await A.getActiveWalk()).endedAtEstimated).toBeUndefined();
+    await A.clearActiveWalkEnded('w');
+    await A.markActiveWalkEnded('w', START + 20, { estimated: true });
+    expect((await A.getActiveWalk()).endedAtEstimated).toBe(true);
+    await A.clearActiveWalkEnded('w');
+    const w = await A.getActiveWalk();
+    expect(w.endedAt).toBeUndefined();
+    expect(w.endedAtEstimated).toBeUndefined();
   });
 });

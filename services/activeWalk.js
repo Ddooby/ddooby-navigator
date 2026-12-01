@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 //               pauses에 {start, end}로 옮기고 지운다. pauses: 끝난 일시정지 구간 목록.
 //     lastAliveAt: 앱이 화면에 있는 동안 주기적으로 기록하는 "마지막으로 살아 있던 시각"(추정 종료 시각용)
 //     endedAt: 사용자가 종료를 눌러 서비스 중단이 확정된 뒤 기록하는 종료 시각(ms). 한 번 기록되면 유지된다.
+//     endedAtEstimated: true면 앱 실행 때 오래된 산책으로 판정해 추정 종료 시각을 영속화한 경우(NAV-05 후속 4b).
 //   '@active_walk_samples:<id>:<첫 ts>:<배치 id>'    task 콜백 한 배치의 샘플 배열 (쓰기 전용)
 //   '@active_walk_samples:<id>:<첫 ts>:init'         시작 시 첫 샘플 (별도 키, startedAt 필터 제외)
 // 산책 id는 위치 timestamp와 무관한 고유값(newWalkId), 배치 id는 TaskManager eventId(없으면 무작위)라서
@@ -113,25 +114,26 @@ export function getActiveWalk() {
     // 이전 형식 배열(coords/samples)은 필터 없이 그대로 병합한다.
     const coords = mergeSamples(meta.coords, meta.samples, ...batches);
     const endedAt = typeof meta.endedAt === 'number' ? meta.endedAt : undefined;
+    const endedAtEstimated = endedAt !== undefined && meta.endedAtEstimated === true ? true : undefined;
     const lastAliveAt = typeof meta.lastAliveAt === 'number' ? meta.lastAliveAt : undefined;
     const pausedAt = typeof meta.pausedAt === 'number' ? meta.pausedAt : undefined;
     const pauses = (Array.isArray(meta.pauses) ? meta.pauses : []).filter(
       (p) => p && typeof p.start === 'number' && typeof p.end === 'number'
     );
-    return { id: meta.id, startedAt: meta.startedAt, endedAt, lastAliveAt, pausedAt, pauses, coords };
+    return { id: meta.id, startedAt: meta.startedAt, endedAt, endedAtEstimated, lastAliveAt, pausedAt, pauses, coords };
   });
 }
 
 // 종료 시각을 메타에 영속화한다(메타 전용, 샘플 키는 건드리지 않는다). 전체 샘플을 읽기 전에 호출한다.
 // 이미 기록돼 있으면 처음 값을 유지한다. 반환: { endedAt, created } — created는 이번 호출에서 새로 쓴 값인지
 // 여부(기존 값이면 false). 메타가 없거나 id(주어진 경우)가 다르면 null. 쓰기 오류는 호출자에게 전달한다.
-export function markActiveWalkEnded(id, endedAt) {
+export function markActiveWalkEnded(id, endedAt, { estimated = false } = {}) {
   return enqueue(async () => {
     const meta = await readMeta();
     if (!meta || (id !== undefined && id !== null && meta.id !== id)) return null;
     if (typeof meta.endedAt === 'number') return { endedAt: meta.endedAt, created: false };
     // 이전 형식 메타(인라인 coords/samples)도 잃지 않도록 메타 전체를 그대로 두고 endedAt만 더한다.
-    await AsyncStorage.setItem(META_KEY, JSON.stringify({ ...meta, endedAt }));
+    await AsyncStorage.setItem(META_KEY, JSON.stringify({ ...meta, endedAt, ...(estimated ? { endedAtEstimated: true } : {}) }));
     return { endedAt, created: true };
   });
 }
@@ -470,7 +472,7 @@ export function clearActiveWalkEnded(id) {
     const meta = await readMeta();
     if (!meta || (id !== undefined && id !== null && meta.id !== id)) return;
     if (meta.endedAt === undefined) return;
-    const { endedAt, ...rest } = meta;
+    const { endedAt, endedAtEstimated, ...rest } = meta;
     await AsyncStorage.setItem(META_KEY, JSON.stringify(rest));
   });
 }
