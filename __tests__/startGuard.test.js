@@ -148,6 +148,17 @@ describe('사슬 상한 초과', () => {
   });
 });
 
+describe('사슬 상한: 방금 만든 사슬은 버리지 않는다', () => {
+  test('서로 무관한 2점짜리 어긋난 사슬 3개 뒤 정상 보행도 확정되고 거리를 낸다', () => {
+    const bads = [0, 1, 2].flatMap((k) => [pt(2 * k, 1000 * (k + 1), 0, 10), pt(2 * k + 1, 1000 * (k + 1) + 1, 0, 10)]);
+    const rest = range(6, 60).map((t) => pt(t, 1.25 * t));
+    const { segments, confirming } = evaluateSegments([...bads, ...rest], []);
+    expect(confirming).toBe(false);
+    expect(segments.length).toBe(1);
+    expect(calculateValidDistance([...bads, ...rest], [])).toBeCloseTo(truth(53), 1);
+  });
+});
+
 describe('정상·약한 신호·짧은 기록', () => {
   test('정상 보행은 현재 규칙과 거리가 같다', () => {
     const samples = walkAt(range(0, 300));

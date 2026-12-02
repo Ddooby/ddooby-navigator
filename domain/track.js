@@ -93,9 +93,12 @@ export function filterGuardedSamples(samples) {
         const fresh = [s];
         fresh.at = index;
         chains.push(fresh);
-        // 상한(3)을 넘으면 가장 짧은 사슬을 버린다(같으면 가장 오래 갱신되지 않은 사슬). 정상 사슬이 무관한 튄 점에 밀려나지 않게 한다.
+        // 상한(3)을 넘으면 기존 사슬 중 가장 짧은 사슬을 버린다(같으면 가장 오래 갱신되지 않은 사슬). 방금 만든 사슬은
+        // 후보에서 뺀다: 정상 시작이 길이 1일 때 바로 버려져 자라지 못하는 일을 막는다.
         if (chains.length > 3) {
-          const drop = chains.reduce((w, c) => (c.length < w.length || (c.length === w.length && c.at < w.at) ? c : w));
+          const drop = chains
+            .filter((c) => c !== fresh)
+            .reduce((w, c) => (c.length < w.length || (c.length === w.length && c.at < w.at) ? c : w));
           chains = chains.filter((c) => c !== drop);
         }
       }
