@@ -363,6 +363,7 @@ export default function useWalkSession() {
     currentLocation: collector.currentLocation,
     heading: collector.heading,
     segments,
+    startConfirming: collector.startConfirming,
     validCoords: collector.validCoords,
     distanceMeters,
     elapsedSeconds,

@@ -82,7 +82,7 @@ export default function WalkDebugScreen() {
       <Text style={styles.status} testID="status">{statusText(s)}</Text>
       <Text style={styles.stat} testID="import-result">{importText}</Text>
       <View style={styles.stats}>
-        <Text style={styles.stat}>거리 {formatDistance(s.distanceMeters)}</Text>
+        <Text style={styles.stat} testID="distance">거리 {formatDistance(s.distanceMeters)}{s.startConfirming && s.isTracking ? ' (확인 중)' : ''}</Text>
         <Text style={styles.stat}>총시간 {formatDuration(s.elapsedSeconds)}</Text>
         <Text style={styles.stat}>이동시간 {formatDuration(s.movingSeconds)}</Text>
         <Text style={styles.stat}>평균 {s.speedKmh.toFixed(1)}km/h · 일시정지 {s.pauses.length}회</Text>

@@ -113,7 +113,7 @@ describe('저장 멱등성·정리 재시도', () => {
     expect(fake.store.has('@walks_history')).toBe(false);
     const list = await W.getWalks();
     expect(list.map((x) => x.id)).toEqual(['w2', 'w1']);
-    expect(list[0]).toMatchObject({ calcVersion: 2, elapsedSeconds: 20, movingSeconds: 20 });
+    expect(list[0]).toMatchObject({ calcVersion: 3, elapsedSeconds: 20, movingSeconds: 20 });
   });
 
   test('추정 종료·일시정지 상태 종료가 레코드에 반영된다', async () => {

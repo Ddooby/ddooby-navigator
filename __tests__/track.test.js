@@ -40,7 +40,7 @@ describe('유효 샘플 필터', () => {
   test('기준 상수는 승인된 값이다', () => {
     expect(MAX_ACCURACY_M).toBe(20);
     expect(MAX_SPEED_KMH).toBe(25);
-    expect(CALC_VERSION).toBe(2);
+    expect(CALC_VERSION).toBe(3);
   });
 
   test('정확도 20m 이하만 통과하고 초과·비숫자는 제외', () => {
@@ -179,7 +179,7 @@ describe('저장 레코드 buildWalkRecord', () => {
 
   test('필드·별칭·버전', () => {
     const r = buildWalkRecord({ id: 'x', coords, startedAt: 0, endedAt: 100000 });
-    expect(r.calcVersion).toBe(2);
+    expect(r.calcVersion).toBe(3);
     expect(r.distance).toBe(r.distanceMeters);
     expect(r.duration).toBe(r.elapsedSeconds);
     expect(r.elapsedSeconds).toBe(100);

@@ -23,7 +23,7 @@ import {
   ensureServiceStopped,
 } from '../services/activeWalk';
 import { evaluateRestore, restoreStaleWalk } from '../services/walkSession';
-import { filterValidSegments, normalizePauses, calculateHeading } from '../domain/track';
+import { evaluateSegments, normalizePauses, calculateHeading } from '../domain/track';
 
 const TASK_OPTIONS = {
   accuracy: Location.Accuracy.BestForNavigation,
@@ -538,10 +538,13 @@ export default function useWalkCollector() {
   }, [clearLostPending, setConfirmed]);
 
   // 일시정지 경계(끝난 구간 + 진행 중인 일시정지)로 나눈 구간별 유효 샘플. 구간 사이는 잇지 않는다.
-  const segments = useMemo(
-    () => filterValidSegments(coords, normalizePauses(pauses, pausedAt ?? undefined)),
+  // startConfirming: 마지막 구간의 출발점이 아직 확정 전이라 거리 등이 잠정값인 상태(확정되면 바로잡힌다).
+  const evaluated = useMemo(
+    () => evaluateSegments(coords, normalizePauses(pauses, pausedAt ?? undefined)),
     [coords, pauses, pausedAt]
   );
+  const segments = evaluated.segments;
+  const startConfirming = evaluated.confirming;
   const validCoords = useMemo(() => segments.flat(), [segments]);
   const currentLocation = useMemo(() => {
     const last = validCoords[validCoords.length - 1];
@@ -557,6 +560,7 @@ export default function useWalkCollector() {
     heading,
     coords,
     segments,
+    startConfirming,
     validCoords,
     acquiring,
     isTracking,

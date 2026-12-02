@@ -4,7 +4,13 @@ import { haversineDistance, calculateTotalDistance } from '../utils/distance';
 export const MAX_ACCURACY_M = 20; // 보고 정확도가 이 값 이하인 샘플만 사용
 export const MAX_SPEED_KMH = 25; // 직전 유효 샘플 대비 이 속도를 넘는 이동은 GPS 오류로 본다
 export const SIGNAL_TIMEOUT_MS = 30000; // 시작 후 유효 샘플을 기다리는 시간(초과 시 안내)
-export const CALC_VERSION = 2; // 2: 일시정지(pauses)·movingSeconds 도입 (1 이하 기록은 그대로 읽는다)
+// 버전 이력: 2 = 일시정지(pauses)·movingSeconds 도입, 3 = 출발점 확정·재설정 규칙(NAV-06). 2 이하 기록은 저장값·옛 규칙 그대로 읽는다.
+export const CALC_VERSION = 3;
+// 출발점 오류 방어(2026-12-02 사용자 승인, NAV-06). 이 값은 이 파일에서만 정의한다.
+// 구간의 첫 유효 샘플은 "서로 맞는"(MAX_SPEED_KMH 이하로 이어지는) 샘플이 START_CONFIRM_N개 더 이어질 때 확정한다.
+export const START_CONFIRM_N = 3;
+// 확정 뒤 기각된 샘플들이 서로 맞으며 RESET_CONFIRM_N개 더 이어지면 그 사슬을 새 기준으로 삼는다(점프는 거리에 넣지 않는다).
+export const RESET_CONFIRM_N = 5;
 // 진행 방향(bearing)을 그릴 최소 이동 거리. 이보다 적게 움직였으면 방향을 생략한다(GPS 흔들림으로 화살표가 도는 것 방지).
 export const MIN_HEADING_DISTANCE_M = 4;
 // 앱이 화면에 있고 서비스·권한이 확인된 산책 중에 lastAliveAt을 기록하는 간격. 추정 종료 시각 오차의 "목표"는 5초이며
@@ -43,6 +49,67 @@ export function filterValidSamples(samples) {
     prev = s;
   }
   return valid;
+}
+
+function okPair(a, b) {
+  const seconds = (b.timestamp - a.timestamp) / 1000;
+  if (seconds <= 0) return false;
+  return (haversineDistance(a.latitude, a.longitude, b.latitude, b.longitude) * 3.6) / seconds <= MAX_SPEED_KMH;
+}
+
+// 출발점 확정·재설정 규칙을 적용한 유효 구간들(한 구간 = 일시정지로 나뉜 덩어리의 원본 샘플).
+// - 정확도 기준을 통과한 샘플을 서로 맞는 사슬로 모은다(맞지 않으면 새 사슬, 최대 3개). 사슬이 기준점+START_CONFIRM_N개가
+//   되면 확정하고 그 사슬 전체(확정 전 샘플 포함)를 쓴다. 나머지 사슬은 버린다.
+// - 확정 뒤 기각된 샘플이 서로 맞게 RESET_CONFIRM_N+1개가 되면 구간을 닫고 그 사슬로 새 구간을 연다(점프 미가산).
+// - 끝까지 확정하지 못했으면 가장 긴(같으면 먼저 시작한) 사슬을 쓴다. 수집 중에는 이 값이 잠정값이다.
+// - timestamp 없는 샘플이 섞인 구 데이터는 이 규칙을 적용하지 않고 filterValidSamples를 쓴다.
+// 반환: { segments, confirmed }.
+export function filterGuardedSamples(samples) {
+  if (!Array.isArray(samples)) return { segments: [], confirmed: false };
+  if (samples.some((s) => s && typeof s.timestamp !== 'number')) {
+    const valid = filterValidSamples(samples);
+    return { segments: valid.length ? [valid] : [], confirmed: true };
+  }
+  const usable = samples.filter((s) => s && typeof s.accuracy === 'number' && s.accuracy <= MAX_ACCURACY_M);
+  const out = [];
+  let chains = [];
+  let seg = [];
+  let challenger = [];
+  let confirmed = false;
+  for (const s of usable) {
+    if (!confirmed) {
+      const chain = chains.find((c) => okPair(c[c.length - 1], s));
+      if (chain) {
+        chain.push(s);
+        if (chain.length >= START_CONFIRM_N + 1) {
+          seg = chain;
+          chains = [];
+          confirmed = true;
+        }
+      } else {
+        chains.push([s]);
+        if (chains.length > 3) chains.shift();
+      }
+      continue;
+    }
+    if (okPair(seg[seg.length - 1], s)) {
+      seg.push(s);
+      challenger = [];
+      continue;
+    }
+    if (challenger.length > 0 && okPair(challenger[challenger.length - 1], s)) challenger.push(s);
+    else challenger = [s];
+    if (challenger.length >= RESET_CONFIRM_N + 1) {
+      out.push(seg);
+      seg = challenger;
+      challenger = [];
+    }
+  }
+  if (!confirmed) {
+    seg = chains.reduce((best, c) => (!best || c.length > best.length ? c : best), null) ?? [];
+  }
+  if (seg.length > 0) out.push(seg);
+  return { segments: out, confirmed: confirmed || usable.length === 0 };
 }
 
 // 일시정지 구간 목록을 닫힌 [{start,end}]로 정리한다(순수 함수).
@@ -95,11 +162,28 @@ export function splitSegments(samples, pauses = []) {
   return segments.filter((seg) => seg.length > 0);
 }
 
-// 구간별 유효 샘플(구간마다 "직전 유효 샘플"을 새로 시작: 경계 넘어 속도·거리를 비교하지 않는다).
-export function filterValidSegments(samples, pauses = []) {
-  return splitSegments(samples, pauses)
-    .map((seg) => filterValidSamples(seg))
-    .filter((seg) => seg.length > 0);
+// 구간별 유효 샘플과 출발점 확정 여부(구간마다 새로 시작: 경계 넘어 속도·거리를 비교하지 않는다).
+// legacy=true면 출발점 규칙 없이 옛 규칙(calcVersion 2 이하 기록의 표시·재계산용)을 쓴다.
+// confirming: 마지막 일시정지 구간이 아직 확정 전이라 잠정값을 쓰는 중이다(수집 중 표시용).
+export function evaluateSegments(samples, pauses = [], { legacy = false } = {}) {
+  const parts = splitSegments(samples, pauses);
+  const segments = [];
+  let confirming = false;
+  parts.forEach((part, i) => {
+    if (legacy) {
+      const valid = filterValidSamples(part);
+      if (valid.length > 0) segments.push(valid);
+      return;
+    }
+    const r = filterGuardedSamples(part);
+    segments.push(...r.segments);
+    if (i === parts.length - 1) confirming = !r.confirmed;
+  });
+  return { segments, confirming };
+}
+
+export function filterValidSegments(samples, pauses = [], options) {
+  return evaluateSegments(samples, pauses, options).segments;
 }
 
 // 구간들의 거리 합(m). 구간 사이는 잇지 않는다.
@@ -108,14 +192,14 @@ export function sumSegmentsDistance(segments) {
 }
 
 // 경로로 쓸 수 있는 구간(유효 샘플 2개 이상)이 하나라도 있는가.
-export function hasValidPath(samples, pauses = []) {
-  return filterValidSegments(samples, pauses).some((seg) => seg.length >= 2);
+export function hasValidPath(samples, pauses = [], options) {
+  return filterValidSegments(samples, pauses, options).some((seg) => seg.length >= 2);
 }
 
 // 유효 샘플만으로 계산한 거리(m). Haversine은 utils/distance.js를 그대로 쓴다.
 // pauses(닫힌 구간)가 있으면 구간별로 나눠 합한다. 없으면 기존과 같다.
-export function calculateValidDistance(samples, pauses = []) {
-  return sumSegmentsDistance(filterValidSegments(samples, pauses));
+export function calculateValidDistance(samples, pauses = [], options) {
+  return sumSegmentsDistance(filterValidSegments(samples, pauses, options));
 }
 
 // 두 지점 사이 방위각(도, 0=북, 시계 방향 0~360).
@@ -289,7 +373,7 @@ export function getWalkSummary(walk) {
     const spanSeconds =
       coords.length >= 2 ? Math.round((Math.max(...stamps) - Math.min(...stamps)) / 1000) : null;
     return {
-      distanceMeters: calculateValidDistance(coords),
+      distanceMeters: calculateValidDistance(coords, [], { legacy: true }), // 버전 없는 구 기록은 옛 규칙 그대로
       elapsedSeconds: spanSeconds ?? walk?.duration ?? 0,
       movingSeconds: spanSeconds ?? walk?.duration ?? 0,
       isNew: false,
@@ -310,7 +394,8 @@ export function getWalkSummary(walk) {
 export function getWalkMapSegments(walk) {
   const coords = Array.isArray(walk?.coords) ? walk.coords : [];
   if ((walk && walk.calcVersion >= 1) || hasMeasuredSamples(coords)) {
-    return filterValidSegments(coords, normalizePauses(walk?.pauses));
+    // calcVersion 3 미만 기록은 저장 당시의 옛 규칙으로 그려 저장된 거리와 어긋나지 않게 한다.
+    return filterValidSegments(coords, normalizePauses(walk?.pauses), { legacy: !(walk?.calcVersion >= 3) });
   }
   return coords.length > 0 ? [coords] : [];
 }
