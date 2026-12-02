@@ -34,7 +34,6 @@ describe('상수', () => {
 });
 
 describe('첫 점 어긋남', () => {
-  const clean = walkAt(range(1, 301));
   test.each([
     ['1,000m', [pt(0, 1000, 0, 10)]],
     ['250m', [pt(0, 200, 150, 10)]],
@@ -43,7 +42,7 @@ describe('첫 점 어긋남', () => {
     ['3점이 함께 700m', [pt(0, 700, 0, 10), pt(1, 701, 0, 10), pt(2, 702, 0, 10)]],
   ])('%s 어긋나도 실제 거리 근처, 현재 규칙은 과다', (_n, bad) => {
     const shift = bad.length;
-    const samples = [...bad, ...walkAt(range(shift, 301 + shift)).slice(0)];
+    const samples = [...bad, ...walkAt(range(shift, 301 + shift))];
     const real = truth(300);
     const guarded = calculateValidDistance(samples, []);
     const legacy = calculateValidDistance(samples, [], { legacy: true });
@@ -79,11 +78,73 @@ describe('걷던 중', () => {
     samples[150] = pt(150, 1.25 * 150 + 400, 0, 10);
     expect(calculateValidDistance(samples, [])).toBeCloseTo(calculateValidDistance(samples, [], { legacy: true }), 3);
   });
-  test('4점 연속 튐은 재설정하지 않는다(5점 미만)', () => {
+  test('4점 연속 튐은 재설정하지 않는다(재설정은 서로 맞는 기각 6점부터)', () => {
     const samples = walkAt(range(0, 300));
     for (let t = 150; t < 154; t += 1) samples[t] = pt(t, 1.25 * t + 40, 30, 10);
     expect(evaluateSegments(samples, []).segments.length).toBe(1);
     expect(calculateValidDistance(samples, [])).toBeCloseTo(calculateValidDistance(samples, [], { legacy: true }), 3);
+  });
+});
+
+describe('재설정 경계(기준점 + 5개 = 기각 사슬 6점)', () => {
+  // 정상 10점 뒤, 어긋났지만 서로 맞는 점 k개. 5개까지는 구간 1개, 6개부터 구간 2개이고 점프는 거리에 없다.
+  const build = (k) => [...walkAt(range(0, 10)), ...range(10, 10 + k).map((t) => pt(t, 1.25 * t + 500 + t))];
+  test.each([
+    [4, 1],
+    [5, 1],
+    [6, 2],
+    [7, 2],
+  ])('어긋난 서로 맞는 점 %i개 → 구간 %i개', (k, segs) => {
+    const { segments } = evaluateSegments(build(k), []);
+    expect(segments.length).toBe(segs);
+    if (segs === 2) {
+      const d = calculateValidDistance(build(k), []);
+      expect(d).toBeLessThan(60); // 정상 구간 + 새 구간 몇 m뿐, 500m 점프 없음
+    }
+  });
+});
+
+describe('실제 수집 간격(2·4·8초)', () => {
+  // 걷는 중 위치가 J m 점프한 채 유지. 간격이 길면 점프가 재설정 전에 통과해 합산될 수 있다(옛 규칙과 같거나 낫다).
+  const jump = (dt, J) => {
+    const a = range(0, 20).map((i) => pt(i * dt, 1.25 * i * dt));
+    const b = range(20, 40).map((i) => pt(i * dt, 1.25 * i * dt + J));
+    return [...a, ...b];
+  };
+  test.each([
+    [2, 300],
+    [4, 300],
+    [8, 300],
+    [2, 60],
+    [4, 100],
+    [8, 100],
+  ])('간격 %i초, 점프 %im: 실제 거리와의 차이가 옛 규칙보다 크지 않다', (dt, J) => {
+    const samples = jump(dt, J);
+    const real = truth(39 * dt);
+    const guarded = calculateValidDistance(samples, []);
+    const legacy = calculateValidDistance(samples, [], { legacy: true });
+    expect(Math.abs(guarded - real)).toBeLessThanOrEqual(Math.abs(legacy - real) + 0.01);
+  });
+  test('간격 2초·점프 300m는 재설정으로 점프가 빠진다', () => {
+    const d = calculateValidDistance(jump(2, 300), []);
+    expect(d).toBeLessThan(1.25 * 78 + 10);
+  });
+  test('한계 고정: 간격 8초·점프 100m는 재설정 전에 통과해 합산된다(옛 규칙과 같음)', () => {
+    const samples = jump(8, 100);
+    expect(calculateValidDistance(samples, [])).toBeCloseTo(calculateValidDistance(samples, [], { legacy: true }), 6);
+    expect(evaluateSegments(samples, []).segments.length).toBe(1);
+  });
+});
+
+describe('사슬 상한 초과', () => {
+  test('정상 2점 뒤 서로 무관한 튄 점 3개가 와도 정상 사슬이 밀려나지 않는다(소급 포함)', () => {
+    const good = [pt(0, 0), pt(1, 1.25)];
+    const spikes = [pt(2, 3000, 0, 10), pt(3, 0, 3000, 10), pt(4, -3000, 0, 10)];
+    const rest = range(5, 30).map((t) => pt(t, 1.25 * t));
+    const samples = [...good, ...spikes, ...rest];
+    const guarded = calculateValidDistance(samples, []);
+    expect(guarded).toBeCloseTo(calculateValidDistance(samples, [], { legacy: true }), 3);
+    expect(guarded).toBeCloseTo(truth(29), 1);
   });
 });
 
@@ -117,6 +178,15 @@ describe('정상·약한 신호·짧은 기록', () => {
     const old = [{ latitude: 10, longitude: 20, accuracy: 5 }, { latitude: 10.001, longitude: 20, accuracy: 5 }];
     expect(calculateValidDistance(old, [])).toBeCloseTo(calculateValidDistance(old, [], { legacy: true }), 6);
     expect(filterValidSamples(old).length).toBe(2);
+  });
+});
+
+describe('일시정지 중 확인 중 표시', () => {
+  test('진행 중인 일시정지가 있으면 미확정이어도 confirming은 false', () => {
+    const early = walkAt(range(0, 2)); // 확정 전
+    const open = [{ start: T0 + 5000, end: Infinity }];
+    expect(evaluateSegments(early, []).confirming).toBe(true);
+    expect(evaluateSegments(early, open).confirming).toBe(false);
   });
 });
 

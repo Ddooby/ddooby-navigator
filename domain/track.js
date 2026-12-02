@@ -61,6 +61,8 @@ function okPair(a, b) {
 // - 정확도 기준을 통과한 샘플을 서로 맞는 사슬로 모은다(맞지 않으면 새 사슬, 최대 3개). 사슬이 기준점+START_CONFIRM_N개가
 //   되면 확정하고 그 사슬 전체(확정 전 샘플 포함)를 쓴다. 나머지 사슬은 버린다.
 // - 확정 뒤 기각된 샘플이 서로 맞게 RESET_CONFIRM_N+1개가 되면 구간을 닫고 그 사슬로 새 구간을 연다(점프 미가산).
+// - 한계: 속도 판정이 시간 차로 낮아지므로 수집 간격이 길면(대략 2초 이상) 기각이 이어지는 중간에 점프가 재설정(6점) 전에
+//   통과해 합산될 수 있다(옛 규칙과 같거나 낫다). 시간 차 상한은 제품 결정이라 두지 않았다(NAV-06 후속 1, 사용자 결정 필요).
 // - 끝까지 확정하지 못했으면 가장 긴(같으면 먼저 시작한) 사슬을 쓴다. 수집 중에는 이 값이 잠정값이다.
 // - timestamp 없는 샘플이 섞인 구 데이터는 이 규칙을 적용하지 않고 filterValidSamples를 쓴다.
 // 반환: { segments, confirmed }.
@@ -76,19 +78,26 @@ export function filterGuardedSamples(samples) {
   let seg = [];
   let challenger = [];
   let confirmed = false;
-  for (const s of usable) {
+  for (const [index, s] of usable.entries()) {
     if (!confirmed) {
       const chain = chains.find((c) => okPair(c[c.length - 1], s));
       if (chain) {
         chain.push(s);
+        chain.at = index;
         if (chain.length >= START_CONFIRM_N + 1) {
           seg = chain;
           chains = [];
           confirmed = true;
         }
       } else {
-        chains.push([s]);
-        if (chains.length > 3) chains.shift();
+        const fresh = [s];
+        fresh.at = index;
+        chains.push(fresh);
+        // 상한(3)을 넘으면 가장 짧은 사슬을 버린다(같으면 가장 오래 갱신되지 않은 사슬). 정상 사슬이 무관한 튄 점에 밀려나지 않게 한다.
+        if (chains.length > 3) {
+          const drop = chains.reduce((w, c) => (c.length < w.length || (c.length === w.length && c.at < w.at) ? c : w));
+          chains = chains.filter((c) => c !== drop);
+        }
       }
       continue;
     }
@@ -179,6 +188,8 @@ export function evaluateSegments(samples, pauses = [], { legacy = false } = {}) 
     segments.push(...r.segments);
     if (i === parts.length - 1) confirming = !r.confirmed;
   });
+  // 진행 중인 일시정지(끝이 없는 구간)가 있으면 수집 중이 아니므로 확인 중이 아니다.
+  if (Array.isArray(pauses) && pauses.some((p) => p && p.end === Infinity)) confirming = false;
   return { segments, confirming };
 }
 

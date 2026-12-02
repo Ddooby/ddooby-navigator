@@ -544,7 +544,7 @@ export default function useWalkCollector() {
     [coords, pauses, pausedAt]
   );
   const segments = evaluated.segments;
-  const startConfirming = evaluated.confirming;
+  const startConfirming = evaluated.confirming && pausedAt === null; // 일시정지 중에는 확인 중이 아니다
   const validCoords = useMemo(() => segments.flat(), [segments]);
   const currentLocation = useMemo(() => {
     const last = validCoords[validCoords.length - 1];
