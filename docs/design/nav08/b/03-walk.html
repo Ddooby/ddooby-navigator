@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>산책 중 · NAV-08 B안</title>
+  <link rel="stylesheet" href="../screens.css">
+</head>
+<body>
+<main class="phone grove walk">
+<header><h1>산책 중</h1></header>
+<figure class="map" aria-label="예시 순환 코스">
+  <div class="route" aria-hidden="true"></div>
+  <div class="points" aria-hidden="true"><span class="origin"></span><span class="position"></span></div>
+  <figcaption><span class="key">출발·복귀 지점</span><span class="key dot">현재 위치</span></figcaption>
+</figure>
+<section class="return" aria-label="예상 복귀 시각"><span>예상 복귀</span><strong>12:45</strong></section>
+<section class="progress"><p><label for="course-progress">코스 진행도</label><span>2%</span></p><progress id="course-progress" value="2" max="100">2%</progress></section>
+<dl class="stats"><div><dt>남은 거리</dt><dd>980 m <small>(확인 중)</small></dd></div><div><dt>경과 시간</dt><dd>00:22</dd></div></dl>
+<footer class="actions pair"><button type="button" class="action outline">일시정지</button><button type="button" class="action ">종료</button></footer>
+</main>
+</body>
+</html>
