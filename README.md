@@ -236,6 +236,7 @@ ddooby-navigator/
 
 - [`CLAUDE.md`](./CLAUDE.md) — 프로젝트 규칙 및 구현 가이드
 - [`docs/SHA-1_setup_guide.md`](./docs/SHA-1_setup_guide.md) — Windows/macOS SHA-1 설정 상세
+- [`docs/DESIGN_REQUESTS.md`](./docs/DESIGN_REQUESTS.md) — codex-design 요청서 (NAV-08 화면, NAV-09~12)
 - [Expo 문서](https://docs.expo.dev/)
 - [react-native-maps](https://github.com/react-native-maps/react-native-maps)
 
