@@ -116,3 +116,10 @@ export function courseProgress(point, course, prevProgressMeters = 0) {
   const clamped = Math.max(0, Math.min(total, progressMeters));
   return { progressMeters: clamped, ratio: total > 0 ? clamped / total : 0, remainingMeters: Math.max(0, total - clamped), offMeters };
 }
+
+// "HH:MM"(기기 현지 시각, 24시간). 예상 복귀 시각 표시용.
+export function formatClock(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
