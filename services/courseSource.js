@@ -6,12 +6,17 @@ import { validateCourse } from '../domain/course';
 
 const fake = process.env.EXPO_PUBLIC_WALK_DEBUG === '1' ? require('./dev/fakeCourses') : null;
 
+// 가짜 코스는 앱 세션 동안 한 번만 만들어 캐시한다(복원·재진입 때도 같은 모양, 위치 요청도 한 번). 실패·빈 결과는 캐시하지 않는다.
+let fakeCache = null;
+
 // 항상 배열을 돌려준다(실패·잘못된 코스는 제외). 화면은 빈 배열이면 "코스 준비 중"을 보인다.
 export async function listCourses() {
   if (!fake) return [];
   try {
-    const courses = await fake.buildFakeCourses();
-    return courses.filter((c) => validateCourse(c).ok);
+    if (fakeCache) return fakeCache;
+    const courses = (await fake.buildFakeCourses()).filter((c) => validateCourse(c).ok);
+    if (courses.length > 0) fakeCache = courses;
+    return courses;
   } catch {
     return [];
   }

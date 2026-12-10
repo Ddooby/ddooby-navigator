@@ -47,3 +47,19 @@ test('WALK_DEBUG=1이어도 권한이 없으면 빈 목록, 위치 오류도 빈
   Location.getCurrentPositionAsync.mockRejectedValue(new Error('no fix'));
   expect(await load(true).listCourses()).toEqual([]);
 });
+
+test('WALK_DEBUG: 가짜 코스는 세션 동안 한 번만 만든다(같은 모양, 위치 요청 1회)', async () => {
+  const mod = load(true);
+  const a = await mod.listCourses();
+  const b = await mod.listCourses();
+  expect(b).toBe(a);
+  expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(1);
+});
+
+test('WALK_DEBUG: 빈 결과(권한 없음)는 캐시하지 않아 나중에 다시 시도한다', async () => {
+  const mod = load(true);
+  Location.requestForegroundPermissionsAsync.mockResolvedValueOnce({ granted: false });
+  expect(await mod.listCourses()).toEqual([]);
+  expect((await mod.listCourses()).length).toBe(2);
+});

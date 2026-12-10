@@ -180,6 +180,17 @@ describe('WalkingScreen', () => {
     expect(Number(p.replace('%', ''))).toBeGreaterThanOrEqual(10);
     expect(Number(p.replace('%', ''))).toBeLessThanOrEqual(14);
   });
+  test('복원: 끝 근처 위치 + 걸은 거리가 크면 첫 렌더부터 90%대(0%로 시작하지 않는다)', async () => {
+    // 코스 둘레 약 900m, 위치는 출발점 27m 앞(약 97%), 걸은 거리 870m
+    const { tree } = await render(WalkingScreen, { isTracking: true, currentLocation: { latitude: 0, longitude: 27 * M }, distanceMeters: 870 }, { route: { params: { course: course(15) } } });
+    const pct = Number(tree.root.findByProps({ testID: 'percent' }).props.children.join('').replace('%', ''));
+    expect(pct).toBeGreaterThanOrEqual(90);
+  });
+  test('걸은 거리가 0이면 출발점 근처는 0%(시드가 0이어도 정상)', async () => {
+    const { tree } = await render(WalkingScreen, { isTracking: true, currentLocation: { latitude: 0, longitude: 3 * M }, distanceMeters: 0 }, { route: { params: { course: course(15) } } });
+    const pct = Number(tree.root.findByProps({ testID: 'percent' }).props.children.join('').replace('%', ''));
+    expect(pct).toBeLessThan(5);
+  });
   test('위치 신호 약함 → 정확도 낮음 상태 화면', async () => {
     const { tree } = await render(WalkingScreen, { isTracking: true, weakSignal: true, acquiring: true }, params);
     expect(has(tree, 'low-accuracy')).toBe(true);
@@ -200,7 +211,49 @@ describe('WalkingScreen', () => {
     expect(navigation.replace).not.toHaveBeenCalled();
     global.__session = baseSession({ isTracking: false, busy: false });
     await act(async () => { tree.update(React.createElement(WalkSessionProvider, null, React.createElement(WalkingScreen, { navigation, route: params.route }))); });
+    expect(navigation.replace).toHaveBeenCalledWith('Home', { saved: false });
+  });
+});
+
+describe('종료 뒤 결과 문구와 복원 가드', () => {
+  const params = { route: { params: { course: course(15) } } };
+  const rerender = async (tree, navigation, session) => {
+    global.__session = baseSession(session);
+    await act(async () => { tree.update(React.createElement(WalkSessionProvider, null, React.createElement(WalkingScreen, { navigation, route: params.route }))); });
+  };
+  const sum = { distanceMeters: 1, elapsedSeconds: 1, movingSeconds: 1, trailingCount: 0 };
+  const startToEnd = async () => {
+    const r = await render(WalkingScreen, { isTracking: true }, params);
+    await rerender(r.tree, r.navigation, { isTracking: false, pending: { kind: 'finished' }, pendingSummary: sum });
+    return r;
+  };
+  test('저장 성공 → saved: true, 코스 id 삭제', async () => {
+    await require('../services/courseSelection').saveSelectedCourseId('t-15');
+    const { tree, navigation } = await startToEnd();
+    await act(async () => { await tree.root.findByProps({ testID: 'pending-save' }).props.onPress(); });
+    await rerender(tree, navigation, { isTracking: false, pending: null });
     expect(navigation.replace).toHaveBeenCalledWith('Home', { saved: true });
+    expect(await require('../services/courseSelection').loadSelectedCourseId()).toBeNull();
+  });
+  test('"나중에" → saved: false(저장 완료 문구 없음), 코스 id는 남긴다', async () => {
+    await require('../services/courseSelection').saveSelectedCourseId('t-15');
+    const { tree, navigation } = await startToEnd();
+    await act(async () => { tree.root.findByProps({ testID: 'pending-later' }).props.onPress(); });
+    await rerender(tree, navigation, { isTracking: false, pending: null });
+    expect(navigation.replace).toHaveBeenCalledWith('Home', { saved: false });
+    expect(await require('../services/courseSelection').loadSelectedCourseId()).toBe('t-15');
+  });
+  test('저장 실패(ok:false)면 saved가 아니다', async () => {
+    const { tree, navigation } = await render(WalkingScreen, { isTracking: true }, params);
+    await rerender(tree, navigation, { isTracking: false, pending: { kind: 'finished' }, pendingSummary: sum, savePending: jest.fn(async () => ({ ok: false, reason: 'save-failed', message: 'x' })) });
+    await act(async () => { await tree.root.findByProps({ testID: 'pending-save' }).props.onPress(); });
+    await rerender(tree, navigation, { isTracking: false, pending: null });
+    expect(navigation.replace).toHaveBeenCalledWith('Home', { saved: false });
+  });
+  test('복원 중(restoring)에는 수집이 잠시 꺼져도 처음 화면으로 튕기지 않는다', async () => {
+    const { tree, navigation } = await render(WalkingScreen, { isTracking: true }, params);
+    await rerender(tree, navigation, { isTracking: false, restoring: true });
+    expect(navigation.replace).not.toHaveBeenCalled();
   });
 });
 

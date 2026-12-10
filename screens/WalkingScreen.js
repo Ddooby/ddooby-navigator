@@ -1,6 +1,8 @@
 // 산책 중 화면(NAV-01a, 디자인 B b-03). 진행도·남은 거리는 코스 위 최근접점 기반의 표시용 근사치이고,
 // 도착·완료 판정은 하지 않는다(NAV-02 범위, 출발지 반경으로 완료를 판정하지 않는다).
 // 이 화면은 위치를 직접 요청하지 않는다. 현재 위치는 세션(수집 훅)이 주는 값만 쓰므로 일시정지 중 앱 내 위치 요청은 없다.
+// 단서: 이는 릴리스 빌드 기준이다. EXPO_PUBLIC_WALK_DEBUG=1 빌드의 가짜 코스(services/dev/fakeCourses)는 처음 한 번 위치를 요청한다(이후 캐시).
+// 알려진 한계(리뷰 낮음 2): 진행도의 전체 탐색 폴백은 왕복형(가는 길·오는 길이 가까운) 코스에서 반대편 다리로 건너뛸 수 있다. 실제 코스 모양을 본 뒤 NAV-01 후속에서 정한다.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, Alert, StyleSheet } from 'react-native';
 import { useWalkSessionContext } from '../hooks/WalkSessionProvider';
@@ -21,7 +23,11 @@ export default function WalkingScreen({ navigation, route }) {
   const [course, setCourse] = useState(route?.params?.course ?? null);
   const [message, setMessage] = useState('');
   const seenTracking = useRef(false);
-  const prevProgress = useRef(0);
+  // 직전 진행값. 처음(복원 포함)에는 0이 아니라 걸은 거리(코스 길이로 상한)로 시드한다 — 출발점=도착점이라 0에서 시작하면
+  // 끝 근처에서 재개한 산책이 0%로 보인다(NAV-01a 리뷰 중간 1).
+  const prevProgress = useRef(null);
+  // 종료 뒤 사용자가 고른 결과: 'saved' | 'discarded' | 'postponed' | null. 저장 성공일 때만 완료 문구를 띄우고, "나중에"는 코스 id를 남긴다.
+  const outcomeRef = useRef(null);
 
   // 앱을 다시 열어 복원된 산책이면 코스 id로 코스를 찾는다(못 찾으면 코스 없이 기록만 보여 준다).
   useEffect(() => {
@@ -42,14 +48,17 @@ export default function WalkingScreen({ navigation, route }) {
   useEffect(() => {
     if (s.isTracking) seenTracking.current = true;
     else if (seenTracking.current && !s.pending && !s.lostPending && !s.restoring && !s.starting && !s.busy) {
-      clearSelectedCourseId();
-      navigation.replace('Home', { saved: true });
+      if (outcomeRef.current !== 'postponed') clearSelectedCourseId();
+      navigation.replace('Home', { saved: outcomeRef.current === 'saved' });
     }
   }, [s.isTracking, s.pending, s.lostPending, s.restoring, s.starting, s.busy, navigation]);
 
   const prog = useMemo(() => {
     if (!course || !s.currentLocation) return null;
-    return courseProgress(s.currentLocation, course, prevProgress.current);
+    const prev = prevProgress.current ?? Math.min(s.distanceMeters ?? 0, course.lengthMeters);
+    return courseProgress(s.currentLocation, course, prev);
+    // distanceMeters는 시드에만 쓰므로 의존성에서 뺀다(위치가 바뀔 때만 계산).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course, s.currentLocation]);
   useEffect(() => {
     if (prog) prevProgress.current = prog.progressMeters;
@@ -67,10 +76,29 @@ export default function WalkingScreen({ navigation, route }) {
     return r;
   };
 
+  // PendingPanel에는 결과를 기록하는 래퍼를 넘긴다(저장 성공/버리기 성공/나중에).
+  const panelSession = {
+    ...s,
+    savePending: async () => {
+      const r = await s.savePending();
+      if (r?.ok) outcomeRef.current = 'saved';
+      return r;
+    },
+    discardPending: async () => {
+      const r = await s.discardPending();
+      if (r?.ok) outcomeRef.current = 'discarded';
+      return r;
+    },
+    postponePending: () => {
+      outcomeRef.current = 'postponed';
+      s.postponePending();
+    },
+  };
+
   if (s.pending) {
     return (
       <ScrollView style={styles.root} contentContainerStyle={styles.container}>
-        <PendingPanel session={s} />
+        <PendingPanel session={panelSession} />
       </ScrollView>
     );
   }

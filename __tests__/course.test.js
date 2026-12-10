@@ -79,6 +79,12 @@ describe('진행도(표시용 근사)', () => {
     const nearEnd = courseProgress({ latitude: 5 * M, longitude: 0 }, c, 790);
     expect(nearEnd.ratio).toBeGreaterThan(0.95);
   });
+  test('끝 구간 위 출발점 3m 앞 + 직전값 0 → 0%(창 앞쪽 한계가 처음/끝 혼동을 막는다)', () => {
+    const c = course();
+    const justBeforeEnd = { latitude: 0, longitude: 3 * M }; // 마지막 변 위, 도착점까지 3m
+    expect(courseProgress(justBeforeEnd, c, 0).ratio).toBeLessThan(0.02);
+    expect(courseProgress(justBeforeEnd, c, 790).ratio).toBeGreaterThan(0.98); // 직전값이 끝 근처면 100%에 가깝다
+  });
   test('코스에서 멀어지면 offMeters가 크고 값은 0~길이 안', () => {
     const c = course();
     const far = courseProgress({ latitude: 0, longitude: -500 * M }, c, 0);

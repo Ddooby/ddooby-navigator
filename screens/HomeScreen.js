@@ -1,5 +1,5 @@
 // 첫 화면: 시간(15/30분) 선택(NAV-01a, 디자인 B b-01). 코스가 없으면 "코스 준비 중", 처음이면 안내, 중단된 산책이 있으면 저장/버리기.
-// 위치 요청은 하지 않는다(코스 목록만 본다). 수집 중이면 산책 화면으로 보낸다.
+// 릴리스 빌드에서는 위치 요청을 하지 않는다(코스 목록만 본다). 시험용(WALK_DEBUG) 빌드는 가짜 코스를 만들 때 처음 한 번 요청한다. 수집 중이면 산책 화면으로 보낸다.
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
 import { useWalkSessionContext } from '../hooks/WalkSessionProvider';

@@ -8,10 +8,11 @@ export default function useLocation() {
   const [permissionError, setPermissionError] = useState(false);
   const subscriptionRef = useRef(null);
   // stopTracking이 시작(권한·첫 위치 대기) 도중에 불리면 뒤늦게 만들어진 구독을 바로 해제한다(NAV-01a, 리뷰 지적 10).
-  const stoppedRef = useRef(false);
+  // 불리언 대신 세대 번호: 정리→재시작이 겹쳐도 먼저 시작한 호출은 낡은 것으로 취급해 구독을 해제한다.
+  const genRef = useRef(0);
 
   const startTracking = useCallback(async () => {
-    stoppedRef.current = false;
+    const gen = ++genRef.current;
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
       setPermissionError(true);
@@ -21,7 +22,7 @@ export default function useLocation() {
     const initial = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.BestForNavigation,
     });
-    if (stoppedRef.current) return false;
+    if (genRef.current !== gen) return false;
     const firstCoord = {
       latitude: initial.coords.latitude,
       longitude: initial.coords.longitude,
@@ -44,7 +45,7 @@ export default function useLocation() {
         setCoords((prev) => [...prev, coord]);
       }
     );
-    if (stoppedRef.current) {
+    if (genRef.current !== gen) {
       subscription.remove();
       return false;
     }
@@ -54,7 +55,7 @@ export default function useLocation() {
   }, []);
 
   const stopTracking = useCallback(() => {
-    stoppedRef.current = true;
+    genRef.current += 1;
     if (subscriptionRef.current) {
       subscriptionRef.current.remove();
       subscriptionRef.current = null;
