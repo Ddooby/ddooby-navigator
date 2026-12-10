@@ -9,6 +9,7 @@ import MapScreen from './screens/MapScreen';
 import NavigationScreen from './screens/NavigationScreen';
 import ArrivalScreen from './screens/ArrivalScreen';
 import { runHistoryMigration } from './services/legacyImport';
+import { WalkSessionProvider } from './hooks/WalkSessionProvider';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -28,6 +29,7 @@ export default function App() {
   }, []);
 
   return (
+    <WalkSessionProvider>
     <NavigationContainer ref={navigationRef}>
       <StatusBar style="dark" />
       <Stack.Navigator
@@ -53,5 +55,6 @@ export default function App() {
         </TouchableOpacity>
       )}
     </NavigationContainer>
+    </WalkSessionProvider>
   );
 }

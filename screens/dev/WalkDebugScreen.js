@@ -2,7 +2,7 @@
 // 좌표는 화면·로그에 표시하지 않는다.
 import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Linking } from 'react-native';
-import useWalkSession from '../../hooks/useWalkSession';
+import { useWalkSessionContext } from '../../hooks/WalkSessionProvider';
 import { runHistoryMigration } from '../../services/legacyImport';
 import { discardConfirmation, formatTrailingSpan } from '../../services/walkSession';
 import { formatDistance, formatDuration } from '../../utils/distance';
@@ -17,7 +17,7 @@ function statusText(s) {
 }
 
 export default function WalkDebugScreen() {
-  const s = useWalkSession();
+  const s = useWalkSessionContext();
   const [message, setMessage] = useState('');
   const [importText, setImportText] = useState('이력 이관: 확인 중');
   // 이력 이전·Tracker 가져오기 결과(건수만, 좌표 없음)

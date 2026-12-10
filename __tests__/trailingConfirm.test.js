@@ -8,6 +8,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import WalkDebugScreen from '../screens/dev/WalkDebugScreen';
+import { WalkSessionProvider } from '../hooks/WalkSessionProvider';
 import { summarizeTrailing, discardConfirmation, formatTrailingSpan } from '../services/walkSession';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,7 +79,7 @@ function renderScreen(summaryExtra) {
   };
   let tree;
   act(() => {
-    tree = TestRenderer.create(React.createElement(WalkDebugScreen));
+    tree = TestRenderer.create(React.createElement(WalkSessionProvider, null, React.createElement(WalkDebugScreen)));
   });
   const press = (label) => {
     const btn = tree.root.findAll((n) => typeof n.props.onPress === 'function' && n.findAll((c) => c.children?.includes?.(label)).length > 0)[0];

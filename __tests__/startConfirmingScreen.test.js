@@ -8,6 +8,7 @@ jest.mock('../hooks/useWalkSession', () => ({ __esModule: true, default: () => g
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import WalkDebugScreen from '../screens/dev/WalkDebugScreen';
+import { WalkSessionProvider } from '../hooks/WalkSessionProvider';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,7 +20,7 @@ function distanceText(extra) {
   };
   let tree;
   act(() => {
-    tree = TestRenderer.create(React.createElement(WalkDebugScreen));
+    tree = TestRenderer.create(React.createElement(WalkSessionProvider, null, React.createElement(WalkDebugScreen)));
   });
   return tree.root.findByProps({ testID: 'distance' }).props.children.join('');
 }
