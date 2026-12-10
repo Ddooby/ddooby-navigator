@@ -7,8 +7,11 @@ export default function useLocation() {
   const [coords, setCoords] = useState([]);
   const [permissionError, setPermissionError] = useState(false);
   const subscriptionRef = useRef(null);
+  // stopTracking이 시작(권한·첫 위치 대기) 도중에 불리면 뒤늦게 만들어진 구독을 바로 해제한다(NAV-01a, 리뷰 지적 10).
+  const stoppedRef = useRef(false);
 
   const startTracking = useCallback(async () => {
+    stoppedRef.current = false;
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
       setPermissionError(true);
@@ -18,6 +21,7 @@ export default function useLocation() {
     const initial = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.BestForNavigation,
     });
+    if (stoppedRef.current) return false;
     const firstCoord = {
       latitude: initial.coords.latitude,
       longitude: initial.coords.longitude,
@@ -25,7 +29,7 @@ export default function useLocation() {
     setCurrentLocation(firstCoord);
     setCoords([firstCoord]);
 
-    subscriptionRef.current = await Location.watchPositionAsync(
+    const subscription = await Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.BestForNavigation,
         timeInterval: 2000,
@@ -40,11 +44,17 @@ export default function useLocation() {
         setCoords((prev) => [...prev, coord]);
       }
     );
+    if (stoppedRef.current) {
+      subscription.remove();
+      return false;
+    }
+    subscriptionRef.current = subscription;
 
     return true;
   }, []);
 
   const stopTracking = useCallback(() => {
+    stoppedRef.current = true;
     if (subscriptionRef.current) {
       subscriptionRef.current.remove();
       subscriptionRef.current = null;

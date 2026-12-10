@@ -10,13 +10,15 @@ import useLocation from '../hooks/useLocation';
 import { fetchWalkingRoute } from '../services/directionsApi';
 
 export default function MapScreen({ navigation }) {
-  const { currentLocation, permissionError, startTracking } = useLocation();
+  const { currentLocation, permissionError, startTracking, stopTracking } = useLocation();
   const [loadingRoute, setLoadingRoute] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     startTracking();
-  }, [startTracking]);
+    // 화면을 벗어나면 위치 구독을 끊는다(NAV-01a, NAV-05 리뷰 지적 10).
+    return () => stopTracking();
+  }, [startTracking, stopTracking]);
 
   const handleSelectPlace = async (place) => {
     if (!currentLocation) {
