@@ -12,7 +12,8 @@ const { spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 // 한글 문자열은 minify 때 \uXXXX로 바뀌어 검사할 수 없으므로 라우트·컴포넌트 이름(영문)만 본다.
-const FORBIDDEN = ['WalkDebug'];
+// 'FakeCourseDev'는 services/dev/fakeCourses.js의 표식 문자열(가짜 순환 코스, NAV-01a)이다.
+const FORBIDDEN = ['WalkDebug', 'FakeCourseDev'];
 let tmp = null;
 const fail = (msg) => {
   console.error(`실패: ${msg}`);
