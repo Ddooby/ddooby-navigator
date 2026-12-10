@@ -11,12 +11,14 @@
     "ios": "expo run:ios"
   },
   "dependencies": {
+    "@mj-studio/react-native-naver-map": "2.11.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/native": "^6.1.17",
     "@react-navigation/native-stack": "^6.9.26",
     "babel-preset-expo": "~54.0.10",
     "dotenv": "^16.4.5",
     "expo": "^54.0.34",
+    "expo-build-properties": "~1.0.10",
     "expo-constants": "~18.0.13",
     "expo-file-system": "~19.0.24",
     "expo-location": "~19.0.8",
