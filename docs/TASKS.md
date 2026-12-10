@@ -41,7 +41,7 @@
   - 메모: 기존 `frog.png`(2026-05-21 커밋)는 출처 기록 없음 — 확인 필요(미채택이나 파일은 저장소에 남음). `assets/lottie/Jumpy Frog.json`은 LottieFiles 출처(AGENTS.md 에셋 표)
 - [ ] **NAV-10 🎨⛓ NAV-09** 앱 아이콘·어댑티브 아이콘·스플래시 — 담당 제안: codex-design(시안) + 사용자(선택) + 구현 탭(연결)
   - 완료 기준: 현재 1×1 자리표시인 `assets/icon.png`·`adaptive-icon.png`·`splash.png`를 대체할 후보 중 사용자 선택, 구현 탭이 연결하고 `CREDITS.md` 기재, 실기기 런처·스플래시 화면 확인.
-  - 메모: 미착수
+  - 메모 (2026-12-10): 시안 A(정면 전신)·B(얼굴 중심, Codex 추천)·C(걷는 자세) 중 **사용자 선택 A**. 원본 `assets/icon-src/a-icon.png`·`a-adaptive-foreground.png`·`a-monochrome.png`·`a-splash.png`(1024²), 어댑티브 배경 `#E8F2E3`, 스플래시 배경 `#F5F8F2`. 남은 일: 구현 탭 연결(`app.config.js` 경로·배경색, monochrome), `CREDITS.md`, 실기기 런처·스플래시 확인
 - [ ] **NAV-11 🎨⛓ NAV-09** 상태 화면 일러스트 (SPEC NAV-F06 / NAV-A04) — 담당 제안: codex-design + 사용자(선택)
   - 완료 기준: 첫 사용·위치 권한 거부·위치 정확도 낮음·중단된 산책 발견 4개 상태 일러스트 사용자 선택. 정확한 위치·시간을 단언하는 표현 없음.
   - 메모: 미착수 / 안내 문구는 제안이며 확정은 NAV-01에서
