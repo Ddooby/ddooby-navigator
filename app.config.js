@@ -9,18 +9,14 @@ module.exports = {
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
-    splash: {
-      image: './assets/splash.png',
-      resizeMode: 'contain',
-      backgroundColor: '#ffffff',
-    },
     assetBundlePatterns: ['**/*'],
     // Android only (초기 버전)
     android: {
       package: 'com.ddooby.navigator',
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
-        backgroundColor: '#ffffff',
+        backgroundColor: '#E8F2E3',
+        monochromeImage: './assets/adaptive-icon-monochrome.png',
       },
       // 위치는 "앱 사용 중 허용"만 쓴다. ACCESS_BACKGROUND_LOCATION은 요청·선언하지 않는다(포그라운드 서비스로 수집).
       permissions: [
@@ -46,6 +42,15 @@ module.exports = {
       },
     },
     plugins: [
+      [
+        'expo-splash-screen',
+        {
+          image: './assets/splash.png',
+          backgroundColor: '#F5F8F2',
+          imageWidth: 200,
+          resizeMode: 'contain',
+        },
+      ],
       [
         'expo-location',
         {
