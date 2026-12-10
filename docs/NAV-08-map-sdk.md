@@ -1,6 +1,6 @@
 # NAV-08 지도 SDK 검토 (결정 자료)
 
-> 상태: **조사 1차 / 사용자 결정 전** (2026-11-30, Claude 메인). 웹 문서 조사만 했고 기기 시험·요금 확인은 하지 않았다.
+> 상태: **결정됨: NAVER Maps** (2026-12-10 사용자 선택). 1차 조사는 2026-11-30, 실기기 비교 스파이크는 2026-12-05에 했다(5절).
 > 방향(사용자 결정 2026-11-25): 공식 NAVER Maps SDK 검토 + 자체 디자인, 타사 앱 분석·모방 금지.
 
 ## 1. 비교
@@ -33,6 +33,23 @@
 - NAVER Maps 무료 사용 범위·초과 요금(NCP 포털).
 - 래퍼 최신 버전과 Expo SDK 54·RN 0.81 호환(실빌드).
 - Google Directions `walking` 한국 응답(기존 키로 1회 확인할지 사용자 결정).
+
+## 5. 실기기 비교 스파이크 결과 (2026-12-05 ~ 12-10)
+
+- 브랜치는 `feat/NAV-08-map-spike`(`9ca7ec8`, 병합 금지 시험 코드)이고 claude-2가 만들었다.
+- 래퍼는 `@mj-studio/react-native-naver-map` 2.11.0(NAVER Android SDK 3.23.2)이다. Expo SDK 54 / RN 0.81 New Architecture에서 빌드됐다.
+  - NAVER Maven 저장소(`https://repository.map.naver.com/archive/maven`)를 `expo-build-properties`로 추가해야 한다.
+- release APK는 74.4MB에서 172.9MB로 커졌다(+98.5MB). 원인은 `libnavermap.so` ABI 4종이다.
+- `ACCESS_WIFI_STATE` 권한이 추가된다. Client ID는 매니페스트 메타데이터로 APK 안에 들어간다. 사용 제한은 NCP 콘솔의 패키지명으로 건다.
+- 실기기 SM-A166L에서 NAVER와 Google을 같은 화면으로 비교했다(코스 선, 출발점, 현재 위치). NAVER 인증과 표시가 정상이었다. 사용자 평가: **"네이버지도가 좀 더 보기가 편하다"** → NAVER 선택.
+- 첫 표시 시간(ms)은 기록하지 않았다.
+
+## 6. 선택 뒤 남은 일 (NAV-01 구현 때)
+
+- **APK 크기 줄이기:** arm64-v8a만 넣도록 제한(`reactNativeArchitectures`)한 뒤 실제 크기를 잰다.
+- **요금:** NCP 콘솔에서 무료 범위와 초과 요금을 확인한다(사용자).
+- **이식:** 스파이크 코드를 그대로 병합하지 않는다. NAV-01에서 지도 컴포넌트를 새로 만들 때 설정(플러그인, Maven 저장소)만 옮긴다.
+- **`react-native-maps` 정리:** 목적지 안내(확장 범위)가 Google에 의존한다. 그래서 바로 제거하지 않고 NAV-01 범위에서 정한다.
 
 ## 출처
 
