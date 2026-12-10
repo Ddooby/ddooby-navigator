@@ -18,7 +18,7 @@
 
 - [ ] **NAV-05 🧪🔍👀⛓ NAV-00** 기록 모듈 이식과 자동 테스트 (PLAN 4.1a) — 담당 제안: claude-1
   - 완료 기준: Tracker `32d7a82`의 계산·수집 모듈이 Navigator 구조(`domain`/`services`)로 이식되고, Tracker 화면에만 있던 필수 동작이 훅·모듈로 옮겨진다. `package.json`에 test 스크립트가 생기고 순수 함수·수집 제어 시험이 저장소에서 통과한다. `ACCESS_BACKGROUND_LOCATION` 없음, `allowBackup: false`, 불필요 권한 정리. 이력 저장소 방식 결정(크기 측정 근거). 실기기 회귀 1회(잠금·일시정지·force-stop 복원·종료 후 수집 중단). Codex 독립 리뷰.
-  - 메모: 미착수
+  - 메모: 미착수 / 지시서 `WORK_ORDERS.md` 2절 (2026-12-10). NAV-10 다음에 진행
 - [ ] **NAV-06 🧪🔍⛓ NAV-05** 출발점 오류 방어 (Tracker 리뷰 지적 1) — 담당 제안: claude-2
   - 완료 기준: 첫 유효 샘플이 크게 어긋난 경우 정상 샘플이 장시간 버려지거나 점프 거리가 가산되지 않음을 시험으로 증명. 임계값은 **사용자 승인 후** 한 곳에 정의. 정상 실외 기록(Tracker 6건 유형)에서 거리 회귀 없음.
   - 메모: 미착수 / 임계값 사용자 승인 필요
@@ -41,7 +41,7 @@
   - 메모: 기존 `frog.png`(2026-05-21 커밋)는 출처 기록 없음 — 확인 필요(미채택이나 파일은 저장소에 남음). `assets/lottie/Jumpy Frog.json`은 LottieFiles 출처(AGENTS.md 에셋 표)
 - [ ] **NAV-10 🎨⛓ NAV-09** 앱 아이콘·어댑티브 아이콘·스플래시 — 담당 제안: codex-design(시안) + 사용자(선택) + 구현 탭(연결)
   - 완료 기준: 현재 1×1 자리표시인 `assets/icon.png`·`adaptive-icon.png`·`splash.png`를 대체할 후보 중 사용자 선택, 구현 탭이 연결하고 `CREDITS.md` 기재, 실기기 런처·스플래시 화면 확인.
-  - 메모 (2026-12-10): 시안 A(정면 전신)·B(얼굴 중심, Codex 추천)·C(걷는 자세) 중 **사용자 선택 A**. 원본 `assets/icon-src/a-icon.png`·`a-adaptive-foreground.png`·`a-monochrome.png`·`a-splash.png`(1024²), 어댑티브 배경 `#E8F2E3`, 스플래시 배경 `#F5F8F2`. 남은 일: 구현 탭 연결(`app.config.js` 경로·배경색, monochrome), `CREDITS.md`, 실기기 런처·스플래시 확인
+  - 메모 (2026-12-10): 시안 A(정면 전신)·B(얼굴 중심, Codex 추천)·C(걷는 자세) 중 **사용자 선택 A**. 원본 `assets/icon-src/a-icon.png`·`a-adaptive-foreground.png`·`a-monochrome.png`·`a-splash.png`(1024²), 어댑티브 배경 `#E8F2E3`, 스플래시 배경 `#F5F8F2`. 남은 일: 구현 탭 연결(`app.config.js` 경로·배경색, monochrome), `CREDITS.md`, 실기기 런처·스플래시 확인 — 지시서 `WORK_ORDERS.md` 1절
 - [x] **NAV-11 🎨⛓ NAV-09** 상태 화면 일러스트 (SPEC NAV-F06 / NAV-A04) — 담당 제안: codex-design + 사용자(선택)
   - 완료 기준: 첫 사용·위치 권한 거부·위치 정확도 낮음·중단된 산책 발견 4개 상태 일러스트 사용자 선택. 정확한 위치·시간을 단언하는 표현 없음.
   - 메모: 안내 문구는 제안이며 확정은 NAV-01에서
