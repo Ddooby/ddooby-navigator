@@ -80,9 +80,20 @@
   - 완료 기준: 새 그림체 시안 3종과 기존 `assets/frog.png`를 같은 조건(큰 크기·48px·단색)으로 나란히 비교한 시트, 사용자 선택. 기존안 선택 시 출처·라이선스 확인 완료.
   - 완료 메모 (2026-12-10): **사용자 선택 C(둥근 음영)**. Codex 시안 A·B·C + 기존안 비교 시트(Codex 추천은 B). 선택안 원본 `assets/mascot-src/c-front.png`·`c-walk.png`·`c-silhouette.png`(1024² 투명). 미선택 후보는 저장소 제외. 미검증: 48px에서 명암 차이 감소(Codex 지적), 실제 지도·런처 가독성 — NAV-10·NAV-01에서 확인. 시안은 도형 렌더링이라 완성도 보강 필요 시 별도 요청
   - 메모: 기존 `frog.png`(2026-05-21 커밋)는 출처 기록 없음 — 확인 필요(미채택이나 파일은 저장소에 남음). `assets/lottie/Jumpy Frog.json`은 LottieFiles 출처(AGENTS.md 에셋 표)
-- [ ] **NAV-10 🎨⛓ NAV-09** 앱 아이콘·어댑티브 아이콘·스플래시 — 담당 제안: codex-design(시안) + 사용자(선택) + 구현 탭(연결)
+- [x] **NAV-10 🎨⛓ NAV-09** 앱 아이콘·어댑티브 아이콘·스플래시 — 담당 제안: codex-design(시안) + 사용자(선택) + 구현 탭(연결)
   - 완료 기준: 현재 1×1 자리표시인 `assets/icon.png`·`adaptive-icon.png`·`splash.png`를 대체할 후보 중 사용자 선택, 구현 탭이 연결하고 `CREDITS.md` 기재, 실기기 런처·스플래시 화면 확인.
   - 메모 (2026-12-10): 시안 A(정면 전신)·B(얼굴 중심, Codex 추천)·C(걷는 자세) 중 **사용자 선택 A**. 원본 `assets/icon-src/a-icon.png`·`a-adaptive-foreground.png`·`a-monochrome.png`·`a-splash.png`(1024²), 어댑티브 배경 `#E8F2E3`, 스플래시 배경 `#F5F8F2`. 남은 일: 구현 탭 연결(`app.config.js` 경로·배경색, monochrome), `CREDITS.md`, 실기기 런처·스플래시 확인 — 지시서 `WORK_ORDERS.md` 1절
+  - 완료 메모 (2026-12-10):
+    - 구현: claude-2, `[feat] NAV-10 앱 아이콘·스플래시 연결`.
+      - 아이콘·어댑티브(배경 `#E8F2E3`, monochrome 포함)·스플래시를 시안 A로 연결했다.
+      - 스플래시는 `expo-splash-screen` ~31.0.13 플러그인 방식이다(배경 `#F5F8F2`, imageWidth 200). 기존 `splash` 키는 지웠다.
+      - `CREDITS.md`를 새로 만들었다.
+    - 자동: jest 8 suites, 215건 통과. `expo config` 반영을 확인했다(claude-main이 직접 다시 실행). prebuild 결과에서 5개 밀도 mipmap과 monochrome 선언을 확인했다.
+    - 실기기 SM-A166L(지도 비교 스파이크와 합친 시험 빌드):
+      - 스플래시 화면 캡처로 배경색과 가운데 개구리를 확인했다. 캡처본은 지웠다.
+      - 사용자가 런처 아이콘·스플래시 표시를 확인했다("괜찮아").
+      - 테마 아이콘(단색)은 따로 확인하지 않았다.
+    - 리뷰: 에셋 교체와 설정 변경뿐이라 claude-main이 diff를 직접 검토했다. 별도 독립 리뷰는 하지 않았다.
 - [x] **NAV-11 🎨⛓ NAV-09** 상태 화면 일러스트 (SPEC NAV-F06 / NAV-A04) — 담당 제안: codex-design + 사용자(선택)
   - 완료 기준: 첫 사용·위치 권한 거부·위치 정확도 낮음·중단된 산책 발견 4개 상태 일러스트 사용자 선택. 정확한 위치·시간을 단언하는 표현 없음.
   - 메모: 안내 문구는 제안이며 확정은 NAV-01에서
